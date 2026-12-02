@@ -110,8 +110,10 @@ func SmoothShadowChroma(l *Linear, fullW int, amount float64) {
 	sigma := shadowChromaSigma * (1 + 2*amount) * float64(w) / float64(max(fullW, w))
 	sigma = max(sigma, 1)
 	hi := float32(shadowChromaHi)
-	Y := make([]float32, n)
-	G := make([]float32, n) // the guide: encoded luminance
+	Y := getRenderPlane(n)
+	defer putRenderPlane(Y)
+	G := getRenderPlane(n) // the guide: encoded luminance
+	defer putRenderPlane(G)
 	var any atomic.Bool
 	parallelRows(n, func(i0, i1 int) {
 		found := false
@@ -153,29 +155,36 @@ func SmoothShadowChroma(l *Linear, fullW int, amount float64) {
 	// The guide is the same luminance plane for all three channels, so its
 	// two Gaussians are built once instead of once per channel. Same inputs,
 	// same arithmetic: every channel still sees exactly the same mI/mII.
-	mI := GaussBlur(G, w, h, sigma)
-	ii := make([]float32, n)
+	ii := getRenderPlane(n)
 	parallelRows(n, func(i0, i1 int) {
 		for i := i0; i < i1; i++ {
 			ii[i] = G[i] * G[i]
 		}
 	})
-	mII := GaussBlur(ii, w, h, sigma)
+	var mI, mII []float32
+	var wgG sync.WaitGroup
+	wgG.Add(2)
+	go func() { defer wgG.Done(); mI = gaussBlurPooled(G, w, h, sigma) }()
+	go func() { defer wgG.Done(); mII = gaussBlurPooled(ii, w, h, sigma) }()
+	wgG.Wait()
+	putRenderPlane(ii)
+	defer putRenderPlane(mI)
+	defer putRenderPlane(mII)
 	var ratio [3][]float32
 	for k := 0; k < 3; k++ {
-		c := make([]float32, n)
+		c := getRenderPlane(n)
+		ip := getRenderPlane(n)
 		parallelRows(n, func(i0, i1 int) {
 			for i := i0; i < i1; i++ {
-				c[i] = (l.Pix[i*3+k] - Y[i]) / max(Y[i], floor)
-			}
-		})
-		ip := make([]float32, n)
-		parallelRows(n, func(i0, i1 int) {
-			for i := i0; i < i1; i++ {
-				ip[i] = G[i] * c[i]
+				cv := (l.Pix[i*3+k] - Y[i]) / max(Y[i], floor)
+				c[i] = cv
+				ip[i] = G[i] * cv
 			}
 		})
 		ratio[k] = guidedGaussPre(G, c, w, h, sigma, shadowChromaEps, mI, mII, ip)
+		putRenderPlane(c)
+		putRenderPlane(ip)
+		defer putRenderPlane(ratio[k])
 	}
 	a := float32(amount)
 	parallelRows(h, func(y0, y1 int) {
@@ -244,12 +253,13 @@ func mulPixels(l *Linear, m [9]float64) {
 }
 
 // guidedGaussPre is guidedGauss with the guide's statistics and I*p already
-// computed: the guide's blurs are shared instead of rebuilt.
+// computed: the guide's blurs are shared instead of rebuilt. Returns a pooled
+// plane (caller must return it via putRenderPlane).
 func guidedGaussPre(I, p []float32, w, h int, sigma, eps float64, mI, mII, ip []float32) []float32 {
 	n := len(I)
-	mp := GaussBlur(p, w, h, sigma)
-	mIp := GaussBlur(ip, w, h, sigma)
-	a, b := ip, make([]float32, n)
+	mp := gaussBlurPooled(p, w, h, sigma)
+	mIp := gaussBlurPooled(ip, w, h, sigma)
+	a, b := ip, getRenderPlane(n)
 	parallelRows(n, func(i0, i1 int) {
 		for i := i0; i < i1; i++ {
 			// He et al.'s 0 <= a <= 1 is what makes this an edge-preserving
@@ -275,12 +285,16 @@ func guidedGaussPre(I, p []float32, w, h int, sigma, eps float64, mI, mII, ip []
 			b[i] = mp[i] - a[i]*mI[i]
 		}
 	})
-	ma, mb := GaussBlur(a, w, h, sigma), GaussBlur(b, w, h, sigma)
+	putRenderPlane(mp)
+	putRenderPlane(mIp)
+	ma, mb := gaussBlurPooled(a, w, h, sigma), gaussBlurPooled(b, w, h, sigma)
+	putRenderPlane(b)
 	parallelRows(n, func(i0, i1 int) {
 		for i := i0; i < i1; i++ {
 			ma[i] = ma[i]*I[i] + mb[i]
 		}
 	})
+	putRenderPlane(mb)
 	return ma
 }
 
@@ -292,14 +306,16 @@ func guidedGaussPre(I, p []float32, w, h int, sigma, eps float64, mI, mII, ip []
 func ShadowChromaNoise(l *Linear) float64 {
 	w, h, n := l.W, l.H, l.W*l.H
 	var rel [3][]float32
-	Y := make([]float32, n)
+	Y := getRenderPlane(n)
+	defer putRenderPlane(Y)
 	parallelRows(n, func(i0, i1 int) {
 		for i := i0; i < i1; i++ {
 			Y[i] = 0.2126*l.Pix[i*3] + 0.7152*l.Pix[i*3+1] + 0.0722*l.Pix[i*3+2]
 		}
 	})
 	for k := 0; k < 3; k++ {
-		rel[k] = make([]float32, n)
+		rel[k] = getRenderPlane(n)
+		defer putRenderPlane(rel[k])
 		parallelRows(n, func(i0, i1 int) {
 			for i := i0; i < i1; i++ {
 				rel[k][i] = (l.Pix[i*3+k] - Y[i]) / (Y[i] + 1e-3)
@@ -308,7 +324,8 @@ func ShadowChromaNoise(l *Linear) float64 {
 	}
 	var blur [3][]float32
 	for k := 0; k < 3; k++ {
-		blur[k] = GaussBlur(rel[k], w, h, 3)
+		blur[k] = gaussBlurPooled(rel[k], w, h, 3)
+		defer putRenderPlane(blur[k])
 	}
 	// Each band collects its own samples; the median sorts them, so the
 	// collection order cannot change the answer.

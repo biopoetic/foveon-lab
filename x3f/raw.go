@@ -16,6 +16,7 @@ package x3f
 // samples continue from the first two of the row two above.
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -208,30 +209,30 @@ func decodeHuffman10(b []byte, w, h, stride int) (*RawImage, error) {
 // and the difference bit length it stands for (all TRUE codes are <= 8 bits).
 type prefix [256]struct{ n, bits uint8 }
 
-// code12 is a whole pixel decided by the top 12 bits of the window: how many
+// code13 is a whole pixel decided by the top 13 bits of the window: how many
 // bits it consumes and the difference it produces. bits == 0 means the code
-// does not fit in 12 bits and the slow path has to run.
-type code12 struct {
+// does not fit in 13 bits and the slow path has to run.
+type code13 struct {
 	bits uint8
 	diff int16
 }
 
-// buildCodes12 resolves every 12-bit prefix once per file. 86% of the pixels
-// of a Quattro H frame and 99% of a Merrill one are decided by one lookup:
-// 4096 four-byte entries are 16 KB, which stays in L1.
-func buildCodes12(pre *prefix) []code12 {
-	t := make([]code12, 1<<12)
+// buildCodes13 resolves every 13-bit prefix once per file. 8192 four-byte
+// entries are 32 KB (L1-resident) and decide >93% of Quattro H pixels and
+// >99% of Merrill pixels in a single lookup.
+func buildCodes13(pre *prefix) []code13 {
+	t := make([]code13, 1<<13)
 	for i := range t {
-		e := pre[uint8(i>>4)]
+		e := pre[uint8(i>>5)]
 		n := int(e.n) + int(e.bits)
-		if e.n == 0 || n > 12 {
+		if e.n == 0 || n > 13 {
 			continue // no code, or the code runs past the window
 		}
-		u := int32(i>>(12-n)) & (1<<e.bits - 1)
+		u := int32(i>>(13-n)) & (1<<e.bits - 1)
 		if e.bits > 0 && u>>(e.bits-1) == 0 { // leading 0: negative
 			u -= 1<<e.bits - 1
 		}
-		t[i] = code12{bits: uint8(n), diff: int16(u)}
+		t[i] = code13{bits: uint8(n), diff: int16(u)}
 	}
 	return t
 }
@@ -333,7 +334,7 @@ func decodeTRUE(b []byte, w, h int, quattro bool) (*RawImage, error) {
 	}
 	var wg sync.WaitGroup
 	errs := make([]error, 3)
-	codes := buildCodes12(&pre)
+	codes := buildCodes13(&pre)
 	for c := range planes {
 		wg.Add(1)
 		go func(c int) {
@@ -354,7 +355,7 @@ func decodeTRUE(b []byte, w, h int, quattro bool) (*RawImage, error) {
 	return out, nil
 }
 
-// trueBits reads MSB-first bits through a 64-bit window.
+// trueBits reads MSB-first bits through a 64-bit window (also used by camf.go).
 type trueBits struct {
 	b   []byte
 	pos int    // next byte to load
@@ -364,13 +365,10 @@ type trueBits struct {
 
 func (r *trueBits) fill() {
 	for r.n <= 56 {
-		// Three bytes at a time while the window can take them: a fill from
-		// the usual n < 40 then needs one step instead of three.
-		if r.n <= 40 && r.pos+3 <= len(r.b) {
-			x := uint64(r.b[r.pos])<<16 | uint64(r.b[r.pos+1])<<8 | uint64(r.b[r.pos+2])
-			r.acc |= x << (40 - r.n)
-			r.pos += 3
-			r.n += 24
+		if r.n <= 32 && r.pos+4 <= len(r.b) {
+			r.acc |= uint64(binary.BigEndian.Uint32(r.b[r.pos:])) << (32 - r.n)
+			r.pos += 4
+			r.n += 32
 			continue
 		}
 		var v byte
@@ -388,65 +386,137 @@ func (r *trueBits) overrun() bool { return r.pos-int(r.n/8) > len(r.b) }
 
 // decodePlane decodes one rows×cols plane into dst (outW columns kept,
 // nch channels per pixel, this plane in channel c).
-func decodePlane(data []byte, pre *prefix, codes []code12, seed int32, rows, cols int, dst []uint16, outW, nch, c int) error {
-	r := &trueBits{b: data}
-	starts := [2][2]int32{{seed, seed}, {seed, seed}}
-	for row := 0; row < rows; row++ {
-		par := row & 1
-		// Start the accumulators at this row parity's seeds: the first two
-		// columns then need no special case inside the loop.
-		acc := [2]int32{starts[par][0], starts[par][1]}
-		base := row * outW * nch
-		for col := 0; col < cols; col++ {
-			if r.n < 40 {
-				r.fill()
+func decodePlane(data []byte, pre *prefix, codes []code13, seed int32, rows, cols int, dst []uint16, outW, nch, c int) error {
+	var bitsAcc uint64
+	var nbits uint
+	pos := 0
+	dataLen := len(data)
+	fillSlow := func() {
+		for nbits <= 56 {
+			var v byte
+			if pos < dataLen {
+				v = data[pos]
 			}
-			// The common case: the whole pixel - prefix code and payload -
-			// fits in the top 12 bits, so one lookup has the difference.
-			if e := codes[r.acc>>52]; e.bits != 0 {
-				r.acc <<= e.bits
-				r.n -= uint(e.bits)
-				odd := col & 1
-				v := acc[odd] + int32(e.diff)
-				acc[odd] = v
-				if col < 2 {
-					starts[par][odd] = v
-				}
-				if col < outW {
-					dst[base+col*nch+c] = uint16(v)
-				}
-				continue
-			}
-			e := pre[r.acc>>56]
-			if e.n == 0 {
-				return fmt.Errorf("x3f: invalid TRUE code (plane %d, row %d)", c, row)
-			}
-			r.acc <<= e.n
-			r.n -= uint(e.n)
-			var diff int32
-			if bits := uint(e.bits); bits > 0 {
-				if r.n < bits {
-					r.fill()
-				}
-				v := int32(r.acc >> (64 - bits))
-				r.acc <<= bits
-				r.n -= bits
-				if v>>(bits-1) == 0 { // leading 0: negative
-					v -= 1<<bits - 1
-				}
-				diff = v
-			}
-			odd := col & 1
-			v := acc[odd] + diff
-			acc[odd] = v
-			if col < 2 {
-				starts[par][odd] = v
-			}
-			if col < outW {
-				dst[base+col*nch+c] = uint16(v)
+			pos++
+			bitsAcc |= uint64(v) << (56 - nbits)
+			nbits += 8
+		}
+	}
+	nextDiff := func(row int) (int32, error) {
+		if nbits < 32 {
+			if pos+4 <= dataLen {
+				bitsAcc |= uint64(binary.BigEndian.Uint32(data[pos:])) << (32 - nbits)
+				pos += 4
+				nbits += 32
+			} else {
+				fillSlow()
 			}
 		}
-		if r.overrun() {
+		if e := codes[bitsAcc>>51]; e.bits != 0 {
+			bitsAcc <<= e.bits
+			nbits -= uint(e.bits)
+			return int32(e.diff), nil
+		}
+		e := pre[bitsAcc>>56]
+		if e.n == 0 {
+			return 0, fmt.Errorf("x3f: invalid TRUE code (plane %d, row %d)", c, row)
+		}
+		bitsAcc <<= e.n
+		nbits -= uint(e.n)
+		if bits := uint(e.bits); bits > 0 {
+			if nbits < bits {
+				if pos+4 <= dataLen {
+					bitsAcc |= uint64(binary.BigEndian.Uint32(data[pos:])) << (32 - nbits)
+					pos += 4
+					nbits += 32
+				} else {
+					fillSlow()
+				}
+			}
+			v := int32(bitsAcc >> (64 - bits))
+			bitsAcc <<= bits
+			nbits -= bits
+			if v>>(bits-1) == 0 { // leading 0: negative
+				v -= 1<<bits - 1
+			}
+			return v, nil
+		}
+		return 0, nil
+	}
+
+	starts := [2][2]int32{{seed, seed}, {seed, seed}}
+	mid := min(cols, outW)
+	head := min(2, cols)
+	for row := 0; row < rows; row++ {
+		par := row & 1
+		a0, a1 := starts[par][0], starts[par][1]
+		base := row*outW*nch + c
+		// First two columns update the row-parity seeds.
+		for col := 0; col < head; col++ {
+			diff, err := nextDiff(row)
+			if err != nil {
+				return err
+			}
+			var v int32
+			if col == 0 {
+				a0 += diff
+				v = a0
+				starts[par][0] = v
+			} else {
+				a1 += diff
+				v = a1
+				starts[par][1] = v
+			}
+			if col < outW {
+				dst[base+col*nch] = uint16(v)
+			}
+		}
+		// Hot middle columns: inlined fast path with no col < 2 or col < outW checks.
+		pDst := base + head*nch
+		for col := head; col < mid; col++ {
+			if nbits < 32 {
+				if pos+4 <= dataLen {
+					bitsAcc |= uint64(binary.BigEndian.Uint32(data[pos:])) << (32 - nbits)
+					pos += 4
+					nbits += 32
+				} else {
+					fillSlow()
+				}
+			}
+			var diff int32
+			if e := codes[bitsAcc>>51]; e.bits != 0 {
+				bitsAcc <<= e.bits
+				nbits -= uint(e.bits)
+				diff = int32(e.diff)
+			} else {
+				var err error
+				diff, err = nextDiff(row)
+				if err != nil {
+					return err
+				}
+			}
+			if col&1 == 0 {
+				a0 += diff
+				dst[pDst] = uint16(a0)
+			} else {
+				a1 += diff
+				dst[pDst] = uint16(a1)
+			}
+			pDst += nch
+		}
+		// Trailing columns beyond outW (padding), if any.
+		for col := max(head, mid); col < cols; col++ {
+			diff, err := nextDiff(row)
+			if err != nil {
+				return err
+			}
+			if col&1 == 0 {
+				a0 += diff
+			} else {
+				a1 += diff
+			}
+		}
+		if pos-int(nbits/8) > dataLen {
 			return fmt.Errorf("x3f: truncated TRUE plane %d at row %d", c, row)
 		}
 	}

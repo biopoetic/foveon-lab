@@ -5,8 +5,7 @@
 // this file executes the Go model step by step (render.go renderInto,
 // pixOp.apply / applyMeasured, film.go grain, sppsharpen.go, sharpen),
 // and the export stays the Go render. A colour film's 3-D table (colorfilm.go)
-// is a 3-D texture fetched once per film. Halation is not here yet: the
-// recipe asks for the CPU then.
+// is a 3-D texture fetched once per film. Colour blotches still asks for CPU.
 "use strict";
 const GPU = (() => {
   const N = 2048;          // render.GPULutN
@@ -14,8 +13,10 @@ const GPU = (() => {
   let gl = null, canvas = null, progs = null, quad = null;
   let base = null;         // {key, w, h, hdr, rgb, aux}
   let fbs = [];            // ping-pong targets {tex, fb}
+  let halo = null;         // cached blurred halation map {key, src, r, tex, fb}
   let luts = null, film = null;
-  const cfCache = new Map();   // colour film key -> {lut (3-D), curve, hdr}
+  const CF_CACHE_MAX = 16;
+  const cfCache = new Map();   // colour film key -> {lut (3-D), curve, hdr}, LRU order
 
   const VS = `#version 300 es
 in vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`;
@@ -146,7 +147,8 @@ vec3 monoGrainApply8(vec3 v, float n, float gain){
 `;
   // Pass 1: one pixel through pixOp (+ grain), written as 8-bit values.
   const PIX = HEAD + GRAIN + MONO + `
-uniform sampler2D uRGB, uAux, uLut, uFilm, uCFCurve, uLayerTex;
+uniform sampler2D uRGB, uAux, uLut, uFilm, uCFCurve, uLayerTex, uHalo;
+uniform float uHaloK;
 uniform highp sampler3D uCFLut;
 uniform bool uCF;
 uniform vec3 uCFInv[3], uCFA[3], uCFB[3];   // linear sRGB -> layers; root-polynomial (r,g,b) and (√rg,√gb,√rb) rows
@@ -267,6 +269,11 @@ vec3 colorFilm(vec3 c){
 void main(){
   ivec2 q = ivec2(gl_FragCoord.xy);            // image row q.y (row 0 = top)
   vec3 c = texelFetch(uRGB, q, 0).rgb;
+  // render/film.go addHalo: returned light in linear space before tone.
+  if (uHaloK > 0.){
+    float h = uHaloK * texelFetch(uHalo, q, 0).r;
+    c.r += h; c.g += 0.2 * h;
+  }
   // SPP's Monochrome mixes the toned layers (render.go applyAt): each layer
   // is gained and floored, then the mixer's weights are applied.
   if (uMonoLayers) c = vec3(max(0., dot(uMonoW, uMonoA * mul(uMonoG, texelFetch(uLayerTex, q, 0).rgb) + uMonoF)));
@@ -401,11 +408,12 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy); vec3 s = vec3(0.);
   o = vec4(floor(clamp(v + uA * (v - s) * g, 0., 255.) + 0.5), 255.); }`;
   // Pass 4: the Sharpness slider's 3x3 cross (render.go sharpen), then the
   // deferred film grain with the export's retained sharpening gain (task 58)
-  // and the deferred mono grain (task 81), then out to the canvas (flipped:
-  // canvas row 0 is the top).
+  // and the deferred mono grain (task 81). When uFlip is true this goes
+  // straight to the canvas (row 0 = top); when false it stays in 0..255
+  // RGBA16F for the optional impulse-clean pass.
   const OUT = HEAD + GRAIN + MONO + `
-uniform sampler2D uSrc; uniform int uW, uH; uniform float uA;
-void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
+uniform sampler2D uSrc; uniform int uW, uH; uniform float uA; uniform bool uFlip;
+void main(){ ivec2 q = uFlip ? ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y)) : ivec2(gl_FragCoord.xy);
   vec3 v = texelFetch(uSrc, q, 0).rgb;
   if (uA != 0. && q.x > 0 && q.y > 0 && q.x < uW - 1 && q.y < uH - 1){
     vec3 n = (texelFetch(uSrc, q + ivec2(-1, 0), 0).rgb + texelFetch(uSrc, q + ivec2(1, 0), 0).rgb +
@@ -422,8 +430,60 @@ void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
   if (uSGPost && (uSGN > 0 || uSGFine > 0.)){
     v = monoGrainApply8(v, monoGrainField(q.x, q.y, uint(q.y * uW + q.x)), uSGGain);
   }
+  o = uFlip ? vec4(v / 255., 1.) : vec4(v, 255.); }`;
+  // Pass 5 (optional, high-ISO DPM/Quattro): single-pixel impulse removal
+  // mirroring render/impulse.go impulseClean8, then out to the canvas.
+  const IMPULSE = HEAD + `
+uniform sampler2D uSrc; uniform int uW, uH; uniform float uImpDev, uImpSpan;
+float med8(float a[8]){
+  for (int i = 1; i < 8; i++){
+    float v = a[i]; int j = i;
+    for (int k = 0; k < 7; k++){
+      if (j <= 0 || a[j - 1] <= v) break;
+      a[j] = a[j - 1]; j--;
+    }
+    a[j] = v;
+  }
+  return 0.5 * (a[3] + a[4]);
+}
+void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
+  vec3 v = texelFetch(uSrc, q, 0).rgb;
+  if (q.x > 0 && q.y > 0 && q.x < uW - 1 && q.y < uH - 1){
+    const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+    float nb[8], rr[8], gg[8], bb[8];
+    int idx = 0;
+    float lo = 1e9, hi = -1e9;
+    for (int dy = -1; dy <= 1; dy++){
+      for (int dx = -1; dx <= 1; dx++){
+        if (dx == 0 && dy == 0) continue;
+        vec3 c = texelFetch(uSrc, q + ivec2(dx, dy), 0).rgb;
+        float l = dot(c, W);
+        nb[idx] = l; rr[idx] = c.r; gg[idx] = c.g; bb[idx] = c.b;
+        lo = min(lo, l); hi = max(hi, l);
+        idx++;
+      }
+    }
+    if (hi - lo < uImpSpan && abs(dot(v, W) - med8(nb)) > uImpDev){
+      v = vec3(floor(med8(rr) + 0.5), floor(med8(gg) + 0.5), floor(med8(bb) + 0.5));
+    }
+  }
   o = vec4(v / 255., 1.); }`;
 
+  // Halation prepass (render/film.go haloLight + render/render.go boxBlur):
+  // 3 separable box-blur passes of radius uR over R + 0.3·G, cached per Base+radius.
+  const HALOBOX = HEAD + `
+uniform sampler2D uSrc; uniform int uW, uH, uR; uniform ivec2 uDir; uniform bool uInit;
+void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
+  int pos = uDir.x != 0 ? q.x : q.y;
+  int lim = uDir.x != 0 ? uW : uH;
+  int lo = max(0, pos - uR), hi = min(lim - 1, pos + uR);
+  float s = 0.;
+  for (int k = lo; k <= hi; k++){
+    ivec2 p = uDir.x != 0 ? ivec2(k, q.y) : ivec2(q.x, k);
+    vec3 c = texelFetch(uSrc, p, 0).rgb;
+    s += uInit ? (c.r + 0.3 * c.g) : c.r;
+  }
+  o = vec4(s / float(hi - lo + 1), 0., 0., 1.); }`;
   function compile(fs){
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
@@ -440,7 +500,7 @@ void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
     gl = cv.getContext("webgl2", {antialias: false, depth: false, premultipliedAlpha: false, preserveDrawingBuffer: true});
     if (!gl) return false;
     if (!gl.getExtension("EXT_color_buffer_float")) return false;
-    progs = {pix: compile(PIX), blurh: compile(BLURH), usm: compile(USM), out: compile(OUT)};
+    progs = {pix: compile(PIX), blurh: compile(BLURH), usm: compile(USM), out: compile(OUT), impulse: compile(IMPULSE), halobox: compile(HALOBOX)};
     quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -473,6 +533,7 @@ void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
       aux: tex(w, h, gl.RGB16F, gl.RGB, gl.HALF_FLOAT, aux),
       layers: layerData ? tex(w, h, gl.RGB16F, gl.RGB, gl.HALF_FLOAT, layerData) : null};
     for (const f of fbs){ gl.deleteTexture(f.tex); gl.deleteFramebuffer(f.fb); }
+    if (halo){ gl.deleteTexture(halo.tex); gl.deleteFramebuffer(halo.fb); halo = null; }
     fbs = [0, 1, 2].map(() => { const t = tex(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
       const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return {tex: t, fb}; });
@@ -498,8 +559,15 @@ void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
   const K7 = (() => { const k = []; let s = 0; for (let i = -3; i <= 3; i++){ k.push(Math.exp(-i * i / 2)); s += Math.exp(-i * i / 2); } return k.map(v => v / s); })();
   // colorFilmTables fetches (once) and uploads a colour film's tables.
   async function colorFilmTables(key){
-    if (cfCache.has(key)) return cfCache.get(key);
-    const buf = await (await fetch("/api/gpu/colorfilm?key=" + encodeURIComponent(key))).arrayBuffer();
+    if (cfCache.has(key)){
+      const hit = cfCache.get(key);
+      cfCache.delete(key);
+      cfCache.set(key, hit);
+      return hit;
+    }
+    const resp = await fetch("/api/gpu/colorfilm?key=" + encodeURIComponent(key));
+    if (!resp.ok) throw new Error("colour film table: HTTP " + resp.status);
+    const buf = await resp.arrayBuffer();
     const dv = new DataView(buf), hl = dv.getUint32(0, true);
     const hdr = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
     let off = 4 + hl; off += (4 - off % 4) % 4;
@@ -514,6 +582,12 @@ void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, k, gl.CLAMP_TO_EDGE);
     const t = {lut: t3, curve: tex(hdr.curveN, 3, gl.R32F, gl.RED, gl.FLOAT, cv), hdr};
     cfCache.set(key, t);
+    while (cfCache.size > CF_CACHE_MAX){
+      const [oldKey, oldVal] = cfCache.entries().next().value;
+      cfCache.delete(oldKey);
+      gl.deleteTexture(oldVal.lut);
+      gl.deleteTexture(oldVal.curve);
+    }
     return t;
   }
   function pass(prog, target){
@@ -523,13 +597,39 @@ void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   function bind(prog, name, unit, t){ gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(prog.u[name], unit); }
+  function ensureHalo(rad){
+    if (halo && halo.key === base.key && halo.src === base.src && halo.r === rad) return halo.tex;
+    if (!halo || halo.key !== base.key || halo.src !== base.src){
+      if (halo){ gl.deleteTexture(halo.tex); gl.deleteFramebuffer(halo.fb); }
+      const t = tex(base.w, base.h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
+      const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      halo = {key: base.key, src: base.src, r: rad, tex: t, fb};
+    } else {
+      halo.r = rad;
+    }
+    const B = progs.halobox; gl.useProgram(B.p);
+    gl.uniform1i(B.u.uW, base.w); gl.uniform1i(B.u.uH, base.h); gl.uniform1i(B.u.uR, rad);
+    for (let k = 0; k < 3; k++){
+      bind(B, "uSrc", 0, k === 0 ? base.rgb : halo.tex);
+      gl.uniform2i(B.u.uDir, 1, 0); gl.uniform1i(B.u.uInit, k === 0 ? 1 : 0);
+      pass(B, fbs[0]);
+      bind(B, "uSrc", 0, fbs[0].tex);
+      gl.uniform2i(B.u.uDir, 0, 1); gl.uniform1i(B.u.uInit, 0);
+      pass(B, halo);
+    }
+    return halo.tex;
+  }
   // draw renders the Base with recipe r onto the canvas.
   async function prepare(r){ if (r.colorFilm) await colorFilmTables(r.colorFilm.key); }
   function draw(r){
     if (!base) return false;
     uploadLuts(r);
+    const haloTex = (r.haloK > 0 && r.haloRadius > 0) ? ensureHalo(r.haloRadius) : null;
     const P = progs.pix, u = P.u; gl.useProgram(P.p);
     bind(P, "uRGB", 0, base.rgb); bind(P, "uAux", 1, base.aux); bind(P, "uLut", 2, luts); bind(P, "uFilm", 3, film || luts);
+    bind(P, "uHalo", 7, haloTex || luts);
+    gl.uniform1f(u.uHaloK, haloTex ? r.haloK : 0);
     gl.uniform1i(u.uW, base.w); gl.uniform1i(u.uH, base.h);
     gl.uniform1i(u.uUndo, r.undo ? 1 : 0); gl.uniform1i(u.uUndoGamma, r.undoGamma ? 1 : 0);
     gl.uniform3fv(u.uUndoM, rows3(r.undo));
@@ -628,11 +728,22 @@ void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), uH - 1 - int(gl_FragCoord.y));
       gl.uniform1i(U.u.uH, base.h); gl.uniform1fv(U.u.uK, r.sppKernel || K7); gl.uniform1f(U.u.uA, r.sppSharpen); gl.uniform1f(U.u.uThr, r.sppThr || 0); pass(U, fbs[2]);
       cur = fbs[2];
     }
+    const wantImp = !!(r.impulseDev > 0 && r.impulseSpan > 0);
     const O = progs.out; gl.useProgram(O.p); bind(O, "uSrc", 0, cur.tex);
     gl.uniform1i(O.u.uW, base.w); gl.uniform1i(O.u.uH, base.h); gl.uniform1f(O.u.uA, r.sharpen || 0);
+    gl.uniform1i(O.u.uFlip, wantImp ? 0 : 1);
     setGrain(O.u);
     setSG(O.u);
-    pass(O, null);
+    if (wantImp){
+      const impDst = (cur === fbs[0]) ? fbs[1] : fbs[0];
+      pass(O, impDst);
+      const I = progs.impulse; gl.useProgram(I.p); bind(I, "uSrc", 0, impDst.tex);
+      gl.uniform1i(I.u.uW, base.w); gl.uniform1i(I.u.uH, base.h);
+      gl.uniform1f(I.u.uImpDev, r.impulseDev); gl.uniform1f(I.u.uImpSpan, r.impulseSpan);
+      pass(I, null);
+    } else {
+      pass(O, null);
+    }
     return true;
   }
   // pixels reads the canvas back (RGBA, row 0 = top) — for the tests.

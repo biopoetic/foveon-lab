@@ -79,42 +79,55 @@ func chromaSmoothDelta(pix []float32, w, h int, scale float64) []float32 {
 		}
 	})
 	// Bilateral smoothing of the coarse chroma; keep only its change.
-	var ws [2*chromaRadius + 1]float64
+	var ws [2*chromaRadius + 1]float32
 	for d := -chromaRadius; d <= chromaRadius; d++ {
-		ws[d+chromaRadius] = math.Exp(-float64(d*d) / (2 * chromaSigmaS * chromaSigmaS))
+		ws[d+chromaRadius] = float32(math.Exp(-float64(d*d) / (2 * chromaSigmaS * chromaSigmaS)))
 	}
+	const expLutN = 2048
+	const expLutMax = 12.0
+	var expLut [expLutN]float32
+	for i := range expLut {
+		expLut[i] = float32(math.Exp(-expLutMax * float64(i) / float64(expLutN-1)))
+	}
+	maxIdx := float32(expLutN - 1)
 	dc := make([]float32, cw*ch*3)
-	kc, ky := 1/(2*chromaSigmaC*chromaSigmaC), 1/(2*chromaSigmaY*chromaSigmaY)
+	kc := float32(float64(expLutN-1) / (expLutMax * 2 * chromaSigmaC * chromaSigmaC))
+	ky := float32(float64(expLutN-1) / (expLutMax * 2 * chromaSigmaY * chromaSigmaY))
 	parallelRows(ch, func(y0, y1 int) {
 		for gy := y0; gy < y1; gy++ {
 			for gx := 0; gx < cw; gx++ {
 				j := gy*cw + gx
-				c0, c1, c2, l0 := float64(cc[j*3]), float64(cc[j*3+1]), float64(cc[j*3+2]), float64(cy[j])
-				var sw float64
-				var s [3]float64
+				c0, c1, c2, l0 := cc[j*3], cc[j*3+1], cc[j*3+2], cy[j]
+				var sw, s0, s1, s2 float32
 				for dy := -chromaRadius; dy <= chromaRadius; dy++ {
 					yy := gy + dy
 					if yy < 0 || yy >= ch {
 						continue
 					}
+					wy := ws[dy+chromaRadius]
+					rowK := yy * cw
 					for dx := -chromaRadius; dx <= chromaRadius; dx++ {
 						xx := gx + dx
 						if xx < 0 || xx >= cw {
 							continue
 						}
-						k := yy*cw + xx
-						a, bb, c := float64(cc[k*3])-c0, float64(cc[k*3+1])-c1, float64(cc[k*3+2])-c2
-						dl := float64(cy[k]) - l0
-						wgt := ws[dy+chromaRadius] * ws[dx+chromaRadius] * math.Exp(-(a*a+bb*bb+c*c)*kc-dl*dl*ky)
+						k := rowK + xx
+						a, bb, c := cc[k*3]-c0, cc[k*3+1]-c1, cc[k*3+2]-c2
+						dl := cy[k] - l0
+						idx := (a*a+bb*bb+c*c)*kc + dl*dl*ky
+						if idx >= maxIdx {
+							continue
+						}
+						wgt := wy * ws[dx+chromaRadius] * expLut[int(idx)]
 						sw += wgt
-						s[0] += wgt * float64(cc[k*3])
-						s[1] += wgt * float64(cc[k*3+1])
-						s[2] += wgt * float64(cc[k*3+2])
+						s0 += wgt * cc[k*3]
+						s1 += wgt * cc[k*3+1]
+						s2 += wgt * cc[k*3+2]
 					}
 				}
-				dc[j*3] = float32(s[0]/sw - c0)
-				dc[j*3+1] = float32(s[1]/sw - c1)
-				dc[j*3+2] = float32(s[2]/sw - c2)
+				dc[j*3] = s0/sw - c0
+				dc[j*3+1] = s1/sw - c1
+				dc[j*3+2] = s2/sw - c2
 			}
 		}
 	})

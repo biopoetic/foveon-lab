@@ -110,6 +110,25 @@ func TestExtractAndReplace(t *testing.T) {
 	}
 }
 
+func TestReplaceAppRejectsSymlink(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	h := &zip.FileHeader{Name: "Foveon Lab.app/Contents/MacOS/link", Method: zip.Deflate}
+	h.SetMode(os.ModeSymlink | 0o777)
+	w, err := zw.CreateHeader(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write([]byte("/etc/passwd"))
+	zw.Close()
+
+	dir := t.TempDir()
+	app := filepath.Join(dir, "Foveon Lab.app")
+	if err := replaceApp(app, buf.Bytes()); err == nil || !bytes.Contains([]byte(err.Error()), []byte("symlink")) {
+		t.Fatalf("expected symlink rejection, got %v", err)
+	}
+}
+
 func TestLensDesc(t *testing.T) {
 	cases := map[[2]string]string{
 		{"18 to 35", "1.8 to 16"}:  "18–35mm f/1.8–16",

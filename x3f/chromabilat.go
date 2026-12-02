@@ -61,20 +61,23 @@ var (
 func cbDownsample(p []float32, w, h, f int) ([]float32, int, int) {
 	cw, ch := (w+f-1)/f, (h+f-1)/f
 	out := make([]float32, cw*ch)
-	for cy := 0; cy < ch; cy++ {
-		y0, y1 := cy*f, min((cy+1)*f, h)
-		for cx := 0; cx < cw; cx++ {
-			x0, x1 := cx*f, min((cx+1)*f, w)
-			var s float32
-			for y := y0; y < y1; y++ {
-				row := p[y*w:]
-				for x := x0; x < x1; x++ {
-					s += row[x]
+	parallel(ch, func(y0c, y1c int) {
+		for cy := y0c; cy < y1c; cy++ {
+			y0, y1 := cy*f, min((cy+1)*f, h)
+			dy := y1 - y0
+			for cx := 0; cx < cw; cx++ {
+				x0, x1 := cx*f, min((cx+1)*f, w)
+				var s float32
+				for y := y0; y < y1; y++ {
+					row := p[y*w:]
+					for x := x0; x < x1; x++ {
+						s += row[x]
+					}
 				}
+				out[cy*cw+cx] = s / float32(dy*(x1-x0))
 			}
-			out[cy*cw+cx] = s / float32((y1-y0)*(x1-x0))
 		}
-	}
+	})
 	return out, cw, ch
 }
 
@@ -254,19 +257,21 @@ func chromaBilateral(pn [3][]float32, guide [3][]float32, G []float32, w, h int,
 	var tex []float32
 	if dnCBTexture > 0 {
 		tf := make([]float32, cw*ch)
-		for y := 0; y < ch; y++ {
-			for x := 0; x < cw; x++ {
-				i := y*cw + x
-				var gx, gy float64
-				if x > 0 && x+1 < cw {
-					gx = (float64(gl[i+1]) - float64(gl[i-1])) / 2
+		parallel(ch, func(y0, y1 int) {
+			for y := y0; y < y1; y++ {
+				for x := 0; x < cw; x++ {
+					i := y*cw + x
+					var gx, gy float64
+					if x > 0 && x+1 < cw {
+						gx = (float64(gl[i+1]) - float64(gl[i-1])) / 2
+					}
+					if y > 0 && y+1 < ch {
+						gy = (float64(gl[i+cw]) - float64(gl[i-cw])) / 2
+					}
+					tf[i] = float32(math.Min(1, math.Hypot(gx, gy)))
 				}
-				if y > 0 && y+1 < ch {
-					gy = (float64(gl[i+cw]) - float64(gl[i-cw])) / 2
-				}
-				tf[i] = float32(math.Min(1, math.Hypot(gx, gy)))
 			}
-		}
+		})
 		tex = tf
 	}
 	texTier := func(i int) int {
@@ -279,6 +284,11 @@ func chromaBilateral(pn [3][]float32, guide [3][]float32, G []float32, w, h int,
 		}
 		return ti
 	}
+	// Precompute LUT index scales in float32 to eliminate float64 casts and
+	// divisions from the inner bilateral loops.
+	maxIdx := float32(len(lut) - 1)
+	scaleR := float32(float64(len(lut)-1) / (lutMaxT * 2 * sigR * sigR))
+	scaleL := float32(float64(len(lut)-1) / (lutMaxT * 2 * sigL * sigL))
 	// Horizontal pass: shared weights, three channel sums.
 	h0 := getPlane(cw * ch)
 	h1 := getPlane(cw * ch)
@@ -288,7 +298,7 @@ func chromaBilateral(pn [3][]float32, guide [3][]float32, G []float32, w, h int,
 			base := y * cw
 			for x := 0; x < cw; x++ {
 				i := base + x
-				ti := texTier(i)
+				wsRow := wsT[texTier(i)]
 				g0i, g1i := g0[i], g1[i]
 				gLi := gl[i]
 				var s0, s1, s2, sw float32
@@ -300,12 +310,18 @@ func chromaBilateral(pn [3][]float32, guide [3][]float32, G []float32, w, h int,
 						j = cw - 1
 					}
 					j += base
-					d0 := float64(g0[j] - g0i)
-					d1 := float64(g1[j] - g1i)
-					dl := float64(gl[j] - gLi)
-					t := (d0*d0+d1*d1)/(2*sigR*sigR) + (dl*dl)/(2*sigL*sigL)
-					wr := cbWeight(t, lutMaxT, lut)
-					wgt := wsT[ti][cbAbs(d)] * wr
+					d0 := g0[j] - g0i
+					d1 := g1[j] - g1i
+					dl := gl[j] - gLi
+					idx := (d0*d0+d1*d1)*scaleR + dl*dl*scaleL
+					if idx >= maxIdx {
+						continue
+					}
+					ad := d
+					if ad < 0 {
+						ad = -ad
+					}
+					wgt := wsRow[ad] * lut[int(idx)]
 					if wgt == 0 {
 						continue
 					}
@@ -336,7 +352,7 @@ func chromaBilateral(pn [3][]float32, guide [3][]float32, G []float32, w, h int,
 			for x := x0; x < x0+bw; x++ {
 				for y := 0; y < ch; y++ {
 					i := y*cw + x
-					ti := texTier(i)
+					wsRow := wsT[texTier(i)]
 					g0i, g1i := g0[i], g1[i]
 					gLi := gl[i]
 					var s0, s1, s2, sw float32
@@ -348,12 +364,18 @@ func chromaBilateral(pn [3][]float32, guide [3][]float32, G []float32, w, h int,
 							j = ch - 1
 						}
 						jj := j*cw + x
-						d0 := float64(g0[jj] - g0i)
-						d1 := float64(g1[jj] - g1i)
-						dl := float64(gl[jj] - gLi)
-						t := (d0*d0+d1*d1)/(2*sigR*sigR) + (dl*dl)/(2*sigL*sigL)
-						wr := cbWeight(t, lutMaxT, lut)
-						wgt := wsT[ti][cbAbs(d)] * wr
+						d0 := g0[jj] - g0i
+						d1 := g1[jj] - g1i
+						dl := gl[jj] - gLi
+						idx := (d0*d0+d1*d1)*scaleR + dl*dl*scaleL
+						if idx >= maxIdx {
+							continue
+						}
+						ad := d
+						if ad < 0 {
+							ad = -ad
+						}
+						wgt := wsRow[ad] * lut[int(idx)]
 						if wgt == 0 {
 							continue
 						}

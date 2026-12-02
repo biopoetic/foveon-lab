@@ -1,6 +1,28 @@
 package render
 
-import "math"
+import (
+	"math"
+	"sync"
+)
+
+// renderPlanePool reuses temporary full-frame float32 planes across GaussBlur
+// and shadow-chroma passes to avoid hundreds of MB of GC churn on full-res exports.
+var renderPlanePool sync.Pool
+
+func getRenderPlane(n int) []float32 {
+	if v := renderPlanePool.Get(); v != nil {
+		if b := v.([]float32); cap(b) >= n {
+			return b[:n]
+		}
+	}
+	return make([]float32, n)
+}
+
+func putRenderPlane(b []float32) {
+	if cap(b) > 0 {
+		renderPlanePool.Put(b[:0])
+	}
+}
 
 // Surround is "how bright is the area around this pixel" at one scale:
 // an edge-aware local mean (a guided filter) of perceptual brightness,
@@ -107,16 +129,32 @@ func GuidedFilter(v []float32, w, h int, sigma, eps float64) []float32 {
 	return ma
 }
 
+// gaussBlurPooled is GaussBlur returning a plane borrowed from renderPlanePool
+// (caller must return it via putRenderPlane).
+func gaussBlurPooled(src []float32, w, h int, sigma float64) []float32 {
+	r := int(math.Max(1, math.Round(sigma*math.Sqrt(12.0/3+1)/2-0.5)))
+	a := getRenderPlane(len(src))
+	copy(a, src)
+	b := getRenderPlane(len(src))
+	for pass := 0; pass < 3; pass++ {
+		boxH(a, b, w, h, r)
+		boxV(b, a, w, h, r)
+	}
+	putRenderPlane(b)
+	return a
+}
+
 // GaussBlur approximates a Gaussian of the given sigma (pixels) with three
 // box blurs per axis.
 func GaussBlur(src []float32, w, h int, sigma float64) []float32 {
 	r := int(math.Max(1, math.Round(sigma*math.Sqrt(12.0/3+1)/2-0.5)))
 	a := append([]float32(nil), src...)
-	b := make([]float32, len(src))
+	b := getRenderPlane(len(src))
 	for pass := 0; pass < 3; pass++ {
 		boxH(a, b, w, h, r)
 		boxV(b, a, w, h, r)
 	}
+	putRenderPlane(b)
 	return a
 }
 

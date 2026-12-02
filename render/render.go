@@ -448,34 +448,11 @@ func newMask(l *Linear) *mask {
 	return m
 }
 
-// boxBlur blurs v in place (horizontal then vertical) with radius r.
+// boxBlur blurs v in place (horizontal then vertical) with radius r in O(w*h)
+// using the sliding-window / banded boxH and boxV passes (surround.go).
 func boxBlur(v, tmp []float32, w, h, r int) {
-	parallelRows(h, func(y0, y1 int) {
-		for y := y0; y < y1; y++ {
-			for x := 0; x < w; x++ {
-				var s float32
-				var n float32
-				for k := max(0, x-r); k <= min(w-1, x+r); k++ {
-					s += v[y*w+k]
-					n++
-				}
-				tmp[y*w+x] = s / n
-			}
-		}
-	})
-	parallelRows(h, func(y0, y1 int) {
-		for y := y0; y < y1; y++ {
-			for x := 0; x < w; x++ {
-				var s float32
-				var n float32
-				for k := max(0, y-r); k <= min(h-1, y+r); k++ {
-					s += tmp[k*w+x]
-					n++
-				}
-				v[y*w+x] = s / n
-			}
-		}
-	})
+	boxH(v, tmp, w, h, r)
+	boxV(tmp, v, w, h, r)
 }
 
 func (m *mask) at(x, y int) float32 {
@@ -514,9 +491,17 @@ type Base struct {
 	chromaD    []float32
 }
 
-// fields computes the per-pixel Fill Light inputs once.
+// fields computes the Fill Light mask, surroundings and per-pixel inputs once
+// on first demand (skipped completely when Fill Light is off and no GPUBase is
+// built).
 func (b *Base) fields() {
 	b.fieldsOnce.Do(func() {
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() { defer wg.Done(); b.m = newMask(b.Linear) }()
+		go func() { defer wg.Done(); b.sa = NewSurround(b.Linear, SurroundFracs[0]) }()
+		go func() { defer wg.Done(); b.sb = NewSurround(b.Linear, SurroundFracs[1]) }()
+		wg.Wait()
 		n := b.W * b.H
 		b.mPix, b.da, b.db = make([]float32, n), make([]float32, n), make([]float32, n)
 		parallelRows(b.H, func(y0, y1 int) {
@@ -534,8 +519,9 @@ func (b *Base) fields() {
 }
 
 // NewBase prepares a linear image for repeated rendering.
+// The Fill Light mask and surround pyramids are built lazily inside fields().
 func NewBase(l *Linear) *Base {
-	return &Base{Linear: l, m: newMask(l), sa: NewSurround(l, SurroundFracs[0]), sb: NewSurround(l, SurroundFracs[1]), fillMean: l.frameMean()}
+	return &Base{Linear: l, fillMean: l.frameMean()}
 }
 
 // Compensation undoes the camera's own JPEG styling before a preset is
@@ -823,6 +809,7 @@ type pixOp struct {
 	undoGamma                                     bool
 	layer                                         *[9]float32 // layer filter, colour
 	layerMono                                     *[3]float32 // layer filter, monochrome grey
+	irLook                                        bool        // full-spectrum IR look active (replaces colour film)
 
 	// Monochrome (SPP's Monochrome tab): the mixer, SPP's measured base tone,
 	// toning and shading. A film has its own curve and grain and keeps the
@@ -956,7 +943,12 @@ func newPixOp(p preset.Params, c Compensation) pixOp {
 	}
 	op.setLayerFilter(p, c)
 	op.tone = newFilmTone(p)
-	if isScanPaper(p.Paper) {
+	// An IR look is already a complete sensor-layer -> linear-sRGB model (and
+	// layersSource gives IR precedence over a colour film). Do not compose a
+	// colour film on top of the IR look's output as if it were raw sensor layers.
+	if op.irLook {
+		// leave op.cfilm nil
+	} else if isScanPaper(p.Paper) {
 		// A generic scan is made from the base's linear sRGB, not from the
 		// camera's sensor layers: a lab scanner does not know the body, and
 		// the scan is measured against the no-film render. Fit the film to
@@ -1345,6 +1337,7 @@ func (op *pixOp) setIRLook(M [9]float64, mono bool, p preset.Params, cc [9]float
 		}
 	}
 	m := mul33(M, inv)
+	op.irLook = true
 	if mono {
 		v := [3]float32{float32(m[0]), float32(m[1]), float32(m[2])}
 		op.layerMono = &v

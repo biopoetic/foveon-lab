@@ -484,6 +484,9 @@ func replaceApp(app string, data []byte) error {
 		if !strings.HasPrefix(p, stage+string(os.PathSeparator)) {
 			return fmt.Errorf("bad path in update: %s", f.Name)
 		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in update: %s", f.Name)
+		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(p, 0o755); err != nil {
 				return err

@@ -55,9 +55,11 @@ func TestAISettingsSaveAndRemove(t *testing.T) {
 	if w := post(`{"provider":"custom","baseURL":"` + api.URL + `","model":"m2"}`); w.Code != 200 || s.ai.get().Model != "m2" || s.ai.get().APIKey != "sk-secret-123456" {
 		t.Fatalf("model change: %d %s", w.Code, w.Body)
 	}
-	// Plain http to a remote host is refused.
-	if w := post(`{"provider":"custom","baseURL":"http://example.com/v1","model":"m","key":"k"}`); w.Code != 400 {
-		t.Fatalf("http base accepted: %d", w.Code)
+	// Plain http to a remote host is refused, as are non-http schemes and empty hosts.
+	for _, bad := range []string{"http://example.com/v1", "file://localhost/v1", "ftp://localhost/v1", "https://"} {
+		if w := post(`{"provider":"custom","baseURL":"` + bad + `","model":"m","key":"k"}`); w.Code != 400 {
+			t.Fatalf("bad base %q accepted: %d", bad, w.Code)
+		}
 	}
 	if w := post(`{"remove":true}`); w.Code != 200 || s.ai.get().APIKey != "" {
 		t.Fatalf("remove: %d", w.Code)
@@ -99,5 +101,20 @@ func TestSameOriginRefusesOtherSites(t *testing.T) {
 		if w.Code != c.want {
 			t.Errorf("%+v: got %d", c, w.Code)
 		}
+	}
+	// Chunked (ContentLength == -1) non-JSON POST must be rejected, while an empty POST is allowed.
+	chunked := httptest.NewRequest("POST", "http://127.0.0.1:8777/api/x", strings.NewReader("{}"))
+	chunked.ContentLength = -1
+	chunked.Header.Set("Content-Type", "text/plain")
+	wc := httptest.NewRecorder()
+	h.ServeHTTP(wc, chunked)
+	if wc.Code != 415 {
+		t.Errorf("chunked text/plain POST: got %d, want 415", wc.Code)
+	}
+	empty := httptest.NewRequest("POST", "http://127.0.0.1:8777/api/quit", nil)
+	we := httptest.NewRecorder()
+	h.ServeHTTP(we, empty)
+	if we.Code != 200 {
+		t.Errorf("empty POST: got %d, want 200", we.Code)
 	}
 }

@@ -146,7 +146,10 @@ func (s *server) handleAISettings(w http.ResponseWriter, r *http.Request) {
 			st.Key = cfg.AI.Key
 		}
 	}
-	if u, err := url.Parse(st.BaseURL); err != nil || (u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1") {
+	u, err := url.Parse(st.BaseURL)
+	validURL := err == nil && u.Host != "" && (u.Scheme == "https" ||
+		(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")))
+	if !validURL {
 		httpErr(w, 400, errors.New("the API address must start with https://"))
 		return
 	}
@@ -228,7 +231,7 @@ func sameOrigin(next http.Handler) http.Handler {
 					return
 				}
 			}
-			if ct := r.Header.Get("Content-Type"); r.ContentLength > 0 && !strings.HasPrefix(ct, "application/json") {
+			if ct := r.Header.Get("Content-Type"); r.ContentLength != 0 && !strings.HasPrefix(ct, "application/json") {
 				http.Error(w, "JSON only", http.StatusUnsupportedMediaType)
 				return
 			}

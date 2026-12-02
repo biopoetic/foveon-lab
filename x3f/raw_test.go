@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-// TestCodes12 checks the 12-bit fast table against the bit-level rules it
+// TestCodes13 checks the 13-bit fast table against the bit-level rules it
 // stands for: a window either does not resolve (the slow path runs), or it
 // consumes and produces exactly what reading the prefix code and then its
 // payload bit by bit does.
-func TestCodes12(t *testing.T) {
+func TestCodes13(t *testing.T) {
 	// A prefix table shaped like a file's: canonical codes of 1..8 bits for
 	// categories 0..7 (category i = i magnitude bits).
 	var pre prefix
@@ -26,14 +26,14 @@ func TestCodes12(t *testing.T) {
 		}
 		next = (next + 1) << 1
 	}
-	codes := buildCodes12(&pre)
+	codes := buildCodes13(&pre)
 	resolved := 0
-	for w := 0; w < 1<<12; w++ {
-		e := pre[uint8(w>>4)]
+	for w := 0; w < 1<<13; w++ {
+		e := pre[uint8(w>>5)]
 		n := int(e.n) + int(e.bits)
-		if e.n == 0 || n > 12 {
+		if e.n == 0 || n > 13 {
 			if codes[w].bits != 0 {
-				t.Fatalf("window %03x: resolved to %d bits, the code runs past the window", w, codes[w].bits)
+				t.Fatalf("window %04x: resolved to %d bits, the code runs past the window", w, codes[w].bits)
 			}
 			continue
 		}
@@ -41,19 +41,19 @@ func TestCodes12(t *testing.T) {
 		pos := int(e.n)
 		var u int32
 		for i := 0; i < int(e.bits); i++ {
-			u = u<<1 | int32(w>>(11-pos)&1)
+			u = u<<1 | int32(w>>(12-pos)&1)
 			pos++
 		}
 		if e.bits > 0 && u>>(e.bits-1) == 0 {
 			u -= 1<<e.bits - 1
 		}
 		if got := codes[w]; int(got.bits) != n || int32(got.diff) != u {
-			t.Fatalf("window %03x: table %d bits %d, want %d bits %d", w, got.bits, got.diff, n, u)
+			t.Fatalf("window %04x: table %d bits %d, want %d bits %d", w, got.bits, got.diff, n, u)
 		}
 		resolved++
 	}
-	if resolved < 1<<11 {
-		t.Fatalf("only %d of 4096 windows resolved", resolved)
+	if resolved < 1<<12 {
+		t.Fatalf("only %d of 8192 windows resolved", resolved)
 	}
 }
 

@@ -115,8 +115,9 @@ omissions and representation, not reordering:
 
 | Difference | CPU | GPU |
 |------------|-----|-----|
-| Halation | R3 (`render/render.go:749`) | **Absent**; the recipe sets `CPU = "halation"` (`render/gpu.go:268-270`) and the page falls back to the server (`web/index.html:2509`). |
-| Impulse clean | R16 (`render/render.go:667-669`) | **Absent**; no equivalent pass in `web/gpu.js`. |
+| Halation | R3 (`render/render.go`) | **Present** (`HALOBOX` 3-pass separable box blur cached per Base+radius in `web/gpu.js`, applied in `PIX` on unit 7 via `HaloRadius`/`HaloK`; zero overhead when off). |
+| Colour blotches | `ChromaSmooth` (`render/render.go`) | **Absent**; the recipe sets `CPU = "colour blotches"` (`render/gpu.go`) and the page falls back to the server. |
+| Impulse clean | R16 (`render/render.go`) | **Present** (`IMPULSE` pass in `web/gpu.js`, driven by `ImpulseDev`/`ImpulseSpan` in `GPURecipe`; skipped with zero overhead when off). |
 | Fast preview | `RenderOpt(sharp=false)` skips SPP sharpening and the Sharpness slider (`render/render.go:655,658`) | No `sharp` flag: the PIX/USM/OUT chain always runs (`web/gpu.js:565-576`); the GPU is not used for the fast path. |
 | Base precision | `float32` linear pixels | Half floats in `GPUBase` (`render/gpu.go:347-373,402-404`), so the input is quantised. |
 | Colour-film tables | Exact `p.interp`/trilinear in `colorFilm` (`render/colorfilm.go:425-473`) | Curve sampled over log H and a 3-D texture (`render/gpu.go:194-233`; `web/gpu.js:194-213`); same model, sampled. |
@@ -199,19 +200,16 @@ separate composition problem and is not changed here.
 
 ---
 
-## 7. The IR-through-a-colour-film overlap (reported, not fixed)
+## 7. The IR-through-a-colour-film overlap (fixed)
 
-`layersSource` checks `irLayers` first (`accurate.go:698-701`), so an IR
-preset plus a colour film gets the IR look's WB layers from
-`rawLinearFor` (`camfread.go:335-339` clips to the IR white). Then
-`newPixOp` still builds the colour film (`render/render.go:911-919`), and
-`layerCompensation` makes `CC` identity (`accurate.go:731-734`), so
-`colorFilm.apply` (`render/colorfilm.go:425-434`) is fed the output of the
-IR look's layer matrix (`render/render.go:1186-1189,1409-1411`) as if those
-were camera layers. Two colour models are therefore composed in series in a
-space neither is fitted for; the crop in `zz-out/t60/crops/ir-through-film.png`
-shows the cyan, flattened result. The WB fix does not touch it: the `@wb:`
-suffix is only added on the film branch, and the IR branch returns first.
+`layersSource` checks `irLayers` first (`accurate.go`), so an IR preset plus a
+colour film gets the IR look's WB layers from `rawLinearFor` (clipping
+highlights to the IR white). Previously `newPixOp` still constructed `op.cfilm`
+on top of the IR look's layer matrix, composing two incompatible colour models
+in series and producing a cyan, flattened result. `setIRLook` now marks
+`op.irLook = true` and `newPixOp` skips `op.cfilm` whenever an IR look is
+active, so the IR look takes clean precedence on both CPU and GPU without
+affecting any non-IR film path (`render.TestIRLookDisablesColorFilmOverlap`).
 
 ---
 

@@ -5,7 +5,7 @@ package render
 // current settings (NewGPURecipe). The recipe is the state of the same
 // pixOp the CPU render builds — its matrices, and its per-brightness
 // functions sampled into tables — so the GPU executes this file's model,
-// not a second copy of it. What the GPU can't do yet (halation) is
+// not a second copy of it. What the GPU can't do yet (colour blotches) is
 // reported in CPU, and the editor renders those settings here instead.
 
 import (
@@ -157,6 +157,10 @@ type GPURecipe struct {
 	// slider, with GrainGain (the export's retained sharpening gain).
 	GrainPost bool    `json:"grainPost,omitempty"`
 	GrainGain float32 `json:"grainGain,omitempty"`
+	// Halation (render/film.go haloLight + addHalo): 3-pass box blur of radius
+	// HaloRadius on (R + 0.3·G), added back in linear light scaled by HaloK.
+	HaloRadius int     `json:"haloRadius,omitempty"`
+	HaloK      float32 `json:"haloK,omitempty"`
 	// Density filters (render/density.go): NDGain is the neutral filter's
 	// per-channel gain (1 = none); GND is a graduated filter's geometry.
 	NDGain     float32     `json:"ndGain,omitempty"`
@@ -168,6 +172,10 @@ type GPURecipe struct {
 	// levels (sppsharpen.go usmThresh); 0 = the old mask.
 	SppThr  float32 `json:"sppThr,omitempty"`
 	Sharpen float32 `json:"sharpen"`
+	// ImpulseDev and ImpulseSpan mirror RenderOpt's impulseClean8
+	// (render/impulse.go) for high-ISO DPM/Quattro frames; 0 = off.
+	ImpulseDev  float32 `json:"impulseDev,omitempty"`
+	ImpulseSpan float32 `json:"impulseSpan,omitempty"`
 
 	// A colour film (colorfilm.go): its matrices here; its curves and 3-D
 	// table from /api/gpu/colorfilm?key= (GPUColorFilmData), fetched once.
@@ -199,10 +207,38 @@ const (
 	gpuCFLgMax  = 3.0
 )
 
+const gpuCFMax = 64
+
 var (
-	gpuCFMu   sync.Mutex
-	gpuCFKeys = map[string]*colorFilm{}
+	gpuCFMu    sync.Mutex
+	gpuCFKeys  = map[string]*colorFilm{}
+	gpuCFOrder []string
 )
+
+// putGPUColorFilm stores f under key and evicts the oldest entries past
+// gpuCFMax so dragging darkroom filtration sliders does not leak tables.
+func putGPUColorFilm(key string, f *colorFilm) {
+	gpuCFMu.Lock()
+	defer gpuCFMu.Unlock()
+	if _, exists := gpuCFKeys[key]; exists {
+		gpuCFKeys[key] = f
+		for i, k := range gpuCFOrder {
+			if k == key {
+				gpuCFOrder = append(gpuCFOrder[:i], gpuCFOrder[i+1:]...)
+				break
+			}
+		}
+		gpuCFOrder = append(gpuCFOrder, key)
+		return
+	}
+	gpuCFKeys[key] = f
+	gpuCFOrder = append(gpuCFOrder, key)
+	for len(gpuCFOrder) > gpuCFMax {
+		old := gpuCFOrder[0]
+		gpuCFOrder = gpuCFOrder[1:]
+		delete(gpuCFKeys, old)
+	}
+}
 
 // GPUColorFilmData is a colour film's tables for the GPU: a little-endian
 // uint32 header length, a JSON header, then float32s: the 3-D table
@@ -289,7 +325,8 @@ func NewGPURecipe(b *Base, p preset.Params, c Compensation) *GPURecipe {
 		}
 	}
 	if p.Halation > 0 {
-		r.CPU = "halation"
+		r.HaloRadius = max(1, int(math.Round(haloSigma/b.pitch(p))))
+		r.HaloK = float32(math.Min(1, p.Halation) * haloMax)
 	}
 	// Colour blotches reads a second, smoothed copy of the image: the page
 	// renders it on the CPU instead of taking another texture unit.
@@ -313,10 +350,8 @@ func NewGPURecipe(b *Base, p preset.Params, c Compensation) *GPURecipe {
 			// the same film the CPU built.
 			keySensor = "sRGB"
 		}
-		key := fmt.Sprintf("%s|%s|%s|%s", p.Film, p.Paper, keySensor, negPrintFor(p, c).key())
-		gpuCFMu.Lock()
-		gpuCFKeys[key] = f
-		gpuCFMu.Unlock()
+		key := fmt.Sprintf("%s|%s|%s|%g|%s", p.Film, p.Paper, keySensor, p.Push, negPrintFor(p, c).key())
+		putGPUColorFilm(key, f)
 		r.ColorFilm = &GPUColorFilm{Key: key, RP: f.rp, Inv: op.cfInv, HWhite: float32(f.hWhite), Exp: op.exp, Black: float32(f.black), IR: f.irApprox}
 	}
 	if op.tone != nil && !op.measured {
@@ -350,6 +385,7 @@ func NewGPURecipe(b *Base, p preset.Params, c Compensation) *GPURecipe {
 		}
 	}
 	filmP := p
+	filmP.Halation = 0 // halo blur runs on the GPU; avoid building CPU haloLight here
 	if op.monoNew && p.MonoGrainSize > 0 {
 		// renderInto skips the film/manual grain when SPP's mono grain is on;
 		// the recipe must do the same.
@@ -375,6 +411,9 @@ func NewGPURecipe(b *Base, p preset.Params, c Compensation) *GPURecipe {
 	}
 	if p.Sharpness != 0 {
 		r.Sharpen = float32(math.Max(-1, math.Min(2, p.Sharpness*1.5*b.scale())))
+	}
+	if !noImpulse && b.ISO >= 800 && (b.Sensor == "DPM" || b.Sensor == "Quattro") {
+		r.ImpulseDev, r.ImpulseSpan = 80, 12
 	}
 	return r
 }
