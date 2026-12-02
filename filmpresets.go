@@ -58,6 +58,120 @@ func filmPresets() []preset.Preset {
 	return out
 }
 
+// recipePresets are curated complete darkroom combinations built strictly from
+// Foveon Lab's physical controls (stock, developer, published push, Wratten
+// filter, paper/grade, lab scan profile, DIR couplers and halation).
+func recipePresets() []preset.Preset {
+	type spec struct {
+		name  string
+		film  string
+		setup func(*preset.Params)
+	}
+	specs := []spec{
+		{
+			name: "Portra 400 · Frontier lab scan",
+			film: "Kodak Portra 400",
+			setup: func(p *preset.Params) {
+				p.Paper = render.PaperScanFrontier
+				p.DIRCouplers = 0.45
+			},
+		},
+		{
+			name: "Portra 400 · Noritsu lab scan",
+			film: "Kodak Portra 400",
+			setup: func(p *preset.Params) {
+				p.Paper = render.PaperScanNoritsu
+				p.DIRCouplers = 0.35
+			},
+		},
+		{
+			name: "Portra 800 +1 (EI 1600) · Endura print",
+			film: "Kodak Portra 800",
+			setup: func(p *preset.Params) {
+				p.Push = 1
+				p.Paper = "Kodak Portra Endura"
+				p.DIRCouplers = 0.40
+				p.Halation = 0.25
+			},
+		},
+		{
+			name: "Ektar 100 · Crystal Archive DP II",
+			film: "Kodak Ektar 100",
+			setup: func(p *preset.Params) {
+				p.Paper = "Fujicolor Crystal Archive Digital Paper Type DP II"
+				p.DIRCouplers = 0.65
+			},
+		},
+		{
+			name: "Gold 200 · Frontier warm scan",
+			film: "Kodak Gold 200",
+			setup: func(p *preset.Params) {
+				p.Paper = render.PaperScanFrontier
+				p.DIRCouplers = 0.50
+				p.Halation = 0.15
+			},
+		},
+		{
+			name: "Pro 400H · Noritsu pastel scan",
+			film: "Fujifilm Fujicolor Pro 400H",
+			setup: func(p *preset.Params) {
+				p.Paper = render.PaperScanNoritsu
+				p.DIRCouplers = 0.30
+			},
+		},
+		{
+			name: "Tri-X 400 +2 · Rodinal · Yellow #8 · Grade 3",
+			film: "Kodak Tri-X Pan 400 (TX)",
+			setup: func(p *preset.Params) {
+				p.Developer = "Rodinal 1+50"
+				p.Push = 2
+				p.Filter = "yellow"
+				p.Paper = "Ilford Multigrade IV RC"
+				p.Grade = "3"
+				p.Halation = 0.15
+			},
+		},
+		{
+			name: "HP5 Plus +1 · Microphen · Red #25 · Grade 4",
+			film: "Ilford HP5 Plus",
+			setup: func(p *preset.Params) {
+				p.Developer = "Microphen"
+				p.Push = 1
+				p.Filter = "red"
+				p.Paper = "Ilford Multigrade IV RC"
+				p.Grade = "4"
+			},
+		},
+	}
+	var out []preset.Preset
+	for _, s := range specs {
+		f, ok := render.FilmByKey(s.film)
+		if !ok {
+			continue
+		}
+		p := preset.Neutral()
+		p.Film = s.film
+		p.Mono = f.BW
+		p.Grain = math.Round(f.Grain*2) / 2
+		p.GrainSet = true
+		s.setup(&p)
+		section := "Color"
+		if f.BW {
+			section = "BW"
+		}
+		out = append(out, preset.Preset{
+			ID:      idOf("recipe|" + s.name),
+			Name:    "[RECIPE] " + s.name,
+			Group:   "RECIPE",
+			Source:  "Darkroom recipes",
+			Section: section,
+			Params:  p,
+			Film:    s.film,
+		})
+	}
+	return out
+}
+
 // cameraModePresets: each camera family's own colour modes as presets
 // (Standard, Vivid, Neutral, Portrait, Landscape, and FOV Classic Blue on
 // Merrill bodies), from Sigma's calibration: the mode's matrix

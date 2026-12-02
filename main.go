@@ -477,10 +477,11 @@ func (s *server) loadPresets() {
 			maxDetailPreset(&ps[i])
 		}
 	}
-	// The film stocks first: each simulated film is a preset (filmpresets.go),
+	// The film stocks and curated darkroom recipes first (filmpresets.go),
 	// then the camera's own colour modes, the white balance presets and the
 	// infrared looks.
-	gen := append(append(filmPresets(), cameraModePresets()...), wbPresets()...)
+	gen := append(append(filmPresets(), recipePresets()...), cameraModePresets()...)
+	gen = append(gen, wbPresets()...)
 	ps = append(append(gen, irPresets()...), ps...)
 	m := map[string]preset.Preset{}
 	for _, p := range ps {
@@ -975,7 +976,7 @@ func (s *server) renderBase(w http.ResponseWriter, r *http.Request) (*render.Bas
 		comp = layerCompensation(comp)
 	}
 	comp.WBDeveloped = modeDevelopedWB(mode)
-	if p.Paper == render.PaperScan {
+	if render.IsScanPaper(p.Paper) {
 		// A scan's tones are set by the scanner's per-frame levels, not by
 		// the print's automatic exposure.
 		comp.ScanLevels = s.scanLevels(ph, p)
@@ -998,7 +999,7 @@ func (s *server) negAuto(ph *Photo, p preset.Params) (ev, key float64, ok bool) 
 	// harsh (black shadows, a white shirt flat white) whatever its exposure:
 	// a lift blew the highlights, and held under them it lifted nothing. That
 	// is the scan's contrast, a separate fault, and is open.
-	if !render.IsColorNegative(p.Film) || p.Paper == render.PaperScan {
+	if !render.IsColorNegative(p.Film) || render.IsScanPaper(p.Paper) {
 		return 0, 0, false
 	}
 	// The key is read on the source the film renders from, the raw layers,
@@ -1033,7 +1034,7 @@ var negKeys sync.Map
 // is not a colour negative scanned on PaperScan, or the frame has nothing to
 // correct.
 func (s *server) scanLevels(ph *Photo, p preset.Params) *render.ScanLevels {
-	if !render.IsColorNegative(p.Film) || p.Paper != render.PaperScan {
+	if !render.IsColorNegative(p.Film) || !render.IsScanPaper(p.Paper) {
 		return nil
 	}
 	mode := s.sourceMode(ph)
@@ -1956,6 +1957,9 @@ func openBrowser(url string) {
 // calibCommand handles "calibrate" (write the SPP calibration pack) and
 // "analyze" (measure the exports). It reports whether it handled argv.
 func calibCommand(desk string) bool {
+	if researchCommand(desk) {
+		return true
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "merge-models" {
 		mergeModelsCommand()
 		return true
@@ -1968,40 +1972,9 @@ func calibCommand(desk string) bool {
 		sppCheckCommand(desk)
 		return true
 	}
-	if len(os.Args) >= 2 && os.Args[1] == "mfilm-compare" {
-		mfilmCompareCommand(desk)
-		return true
-	}
-	if len(os.Args) >= 2 && os.Args[1] == "showcase" {
-		return showcaseCommand()
-	}
-	if len(os.Args) >= 2 && os.Args[1] == "nr-score" {
-		nrScoreCommand(desk)
-		return true
-	}
-	if len(os.Args) >= 2 && os.Args[1] == "spp-decomp" {
-		sppDecompCommand(desk)
-		return true
-	}
-	if len(os.Args) >= 2 && os.Args[1] == "field-study" {
-		fieldStudyCommand(desk)
-		return true
-	}
-	if len(os.Args) >= 2 && os.Args[1] == "pixmap-study" {
-		pixmapStudyCommand(desk)
-		return true
-	}
 	if len(os.Args) >= 2 && os.Args[1] == "fit-raw" {
 		rawTool = findRawTool("")
 		fitRawCommand(desk)
-		return true
-	}
-	if len(os.Args) >= 2 && os.Args[1] == "sharpen-study" {
-		sharpenStudyCommand(desk)
-		return true
-	}
-	if len(os.Args) >= 2 && os.Args[1] == "sharpen-radius" {
-		sharpenRadiusCommand(desk)
 		return true
 	}
 	if len(os.Args) < 2 || (os.Args[1] != "calibrate" && os.Args[1] != "analyze") {

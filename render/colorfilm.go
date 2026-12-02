@@ -238,9 +238,9 @@ type colorFilm struct {
 	// ei: the exposure index a colour negative's curve family is rated at
 	// (its ISO, or a published push family's EI).
 	ei float64
-	// printLUT: a printed negative's table for a filtration (colorneg.go);
-	// nil for a slide.
-	printLUT func(lg [3]float64) []float32
+	// printLUT: a printed negative's table for a filtration and DIR strength
+	// (colorneg.go); nil for a slide.
+	printLUT func(lg [3]float64, dir float64) []float32
 }
 
 var (
@@ -274,7 +274,7 @@ func colorFilmOn(key, paper, sensor string, cp ColorPrint) *colorFilm {
 // when the sheet publishes none. Slides ignore push.
 func colorFilmOnPush(key, paper, sensor string, push float64, cp ColorPrint) *colorFilm {
 	if n := colorNegs().negs[key]; n != nil {
-		scan := paper == PaperScan
+		scan := isScanPaper(paper)
 		// A scan is chosen explicitly. An empty or unknown paper keeps the
 		// old meaning: the first colour paper (so presets saved before the
 		// paper menu, and before the scan existed, render as they did).
@@ -293,8 +293,8 @@ func colorFilmOnPush(key, paper, sensor string, push float64, cp ColorPrint) *co
 		colorFilmMu.Lock()
 		k := key + "|" + paper + "|" + sensor + "|" + strconv.FormatFloat(push, 'g', -1, 64)
 		if scan && cp != (ColorPrint{}) {
-			// The scanner's exposure and per-frame levels are part of the
-			// scan's table.
+			// The scanner's exposure, DIR couplers and per-frame levels are
+			// part of the scan's table.
 			k += "|" + cp.key()
 		}
 		f, ok := colorFilmCache[k]
@@ -305,7 +305,7 @@ func colorFilmOnPush(key, paper, sensor string, push float64, cp ColorPrint) *co
 			// build on different cores instead of one after another. A
 			// duplicate build for the same key is harmless.
 			if scan {
-				f = newColorScan(n, sensor, push, cp.Exp, cp.Scan)
+				f = newColorScan(n, paper, sensor, push, cp.Exp, cp.DIR, cp.Scan)
 			} else {
 				f = newColorNeg(n, pp, sensor, push)
 			}
@@ -314,7 +314,7 @@ func colorFilmOnPush(key, paper, sensor string, push float64, cp ColorPrint) *co
 				f = old
 			} else {
 				colorFilmCache[k] = f
-				if scan && cp.Scan != nil {
+				if scan && (cp.Scan != nil || cp.DIR != 0) {
 					scanCacheOrder = append(scanCacheOrder, k)
 					for len(scanCacheOrder) > scanCacheMax {
 						old := scanCacheOrder[0]
@@ -331,8 +331,9 @@ func colorFilmOnPush(key, paper, sensor string, push float64, cp ColorPrint) *co
 		if f == nil || scan || cp == (ColorPrint{}) {
 			return f
 		}
-		// The darkroom's filtration: its own table (the last one kept per
-		// film, paper and sensor, so a slider drag doesn't pile them up).
+		// The darkroom's filtration and DIR couplers: its own table (the last
+		// one kept per film, paper and sensor, so a slider drag doesn't pile
+		// them up).
 		colorFilmMu.Lock()
 		defer colorFilmMu.Unlock()
 		kc := k + "|" + cp.key()
@@ -349,7 +350,7 @@ func colorFilmOnPush(key, paper, sensor string, push float64, cp ColorPrint) *co
 		for i := range g.filtration {
 			g.filtration[i] += o[i]
 		}
-		g.lut = f.printLUT(g.filtration)
+		g.lut = f.printLUT(g.filtration, cp.DIR)
 		colorFilmCache[kc] = &g
 		return &g
 	}

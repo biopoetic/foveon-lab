@@ -132,6 +132,11 @@ type Params struct {
 	CCM      float64 `json:"ccM,omitempty"`
 	CCC      float64 `json:"ccC,omitempty"`
 	PrintExp float64 `json:"printExp,omitempty"`
+	// DIRCouplers (0-1) models chemical inter-image inhibition (Development
+	// Inhibitor Releasing couplers) in colour negatives: a strongly exposed
+	// layer restrains adjacent layers, deepening colour density and hue
+	// separation while keeping neutral grey untouched. 0 = off.
+	DIRCouplers float64 `json:"dirCouplers,omitempty"`
 	// Density filters (Foveon Lab only; not in SPP's XML). ND names a
 	// neutral-density filter from the library (render/brandfilters.json,
 	// class "nd"): its stops are the product's density. A neutral filter

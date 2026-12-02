@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // Task 39 colour split: the parts of the ISO-ladder colour error that a

@@ -172,6 +172,7 @@ func validateLookParams(p preset.Params, nested bool) error {
 		{"ccM", p.CCM, -100, 100},
 		{"ccC", p.CCC, -100, 100},
 		{"printExp", p.PrintExp, -4, 4},
+		{"dirCouplers", p.DIRCouplers, 0, 1},
 		{"gndAngle", p.GNDAngle, -180, 180},
 		{"gndPos", p.GNDPos, -1, 1},
 		{"gndSoft", p.GNDSoft, 0, 1},

@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // foveon-lab sharpen-radius: task 92. Is there a sharpening radius, or one

@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // nr-score: the high-ISO scoreboard for Foveon Lab against Sigma Photo Pro.

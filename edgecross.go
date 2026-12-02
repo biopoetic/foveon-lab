@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // Task 41: colour across an object's edge.

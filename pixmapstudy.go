@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // The driver of pixmap-study: see pixmap.go for the model and the measures.

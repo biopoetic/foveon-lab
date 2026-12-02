@@ -57,6 +57,7 @@ func (e flSidecarEntry) apply(p *preset.Params) {
 	p.CamMode = e.Params.CamMode
 	p.CCY, p.CCM, p.CCC = e.Params.CCY, e.Params.CCM, e.Params.CCC
 	p.PrintExp = e.Params.PrintExp
+	p.DIRCouplers = e.Params.DIRCouplers
 	p.ND, p.NDMetered = e.Params.ND, e.Params.NDMetered
 	p.GND, p.GNDAngle, p.GNDPos, p.GNDSoft = e.Params.GND, e.Params.GNDAngle, e.Params.GNDPos, e.Params.GNDSoft
 	p.Filter = e.Params.Filter

@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // spp-decomp: per-photo decomposition of the spp-check error.

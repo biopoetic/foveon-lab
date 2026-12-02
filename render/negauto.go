@@ -90,7 +90,8 @@ func NegAutoEV(key float64) float64 {
 // scanner's per-frame levels (ScanLevels). Other films keep their setting as
 // it was.
 func negPrintFor(p preset.Params, c Compensation) ColorPrint {
-	cp := ColorPrint{Y: p.CCY, M: p.CCM, C: p.CCC, Exp: p.PrintExp}
+	dir := math.Max(0, math.Min(1, p.DIRCouplers))
+	cp := ColorPrint{Y: p.CCY, M: p.CCM, C: p.CCC, Exp: p.PrintExp, DIR: dir}
 	if !IsColorNegative(p.Film) {
 		if isScanPaper(p.Paper) {
 			return ColorPrint{}
@@ -98,9 +99,9 @@ func negPrintFor(p preset.Params, c Compensation) ColorPrint {
 		return cp
 	}
 	if isScanPaper(p.Paper) {
-		// A scan has no colour head; its settings are the exposure and the
-		// per-frame levels.
-		return ColorPrint{Exp: -c.NegEV, Scan: c.ScanLevels}
+		// A scan has no colour head; its settings are the exposure, DIR
+		// coupler strength, and the per-frame levels.
+		return ColorPrint{Exp: -c.NegEV, DIR: dir, Scan: c.ScanLevels}
 	}
 	if c.NegEV == 0 {
 		return cp

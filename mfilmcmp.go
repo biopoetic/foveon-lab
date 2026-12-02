@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // mfilm-compare (research): develops photos with Foveon Lab's own film model

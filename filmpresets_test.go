@@ -54,3 +54,30 @@ func TestOldPresetGrainFilledAtLoad(t *testing.T) {
 	}
 	t.Fatal("the old preset was not loaded")
 }
+
+// Guards that every curated [RECIPE] preset validates cleanly against the film,
+// developer, paper, grade and filter libraries and settles its grain.
+// A failure means a recipe references a missing stock/developer/paper/filter or out-of-range value.
+// Change only when the curated recipe list or library names change deliberately.
+func TestRecipePresetsValid(t *testing.T) {
+	recipes := recipePresets()
+	if len(recipes) < 6 {
+		t.Fatalf("expected at least 6 curated recipes, got %d", len(recipes))
+	}
+	seen := map[string]bool{}
+	for _, p := range recipes {
+		if seen[p.ID] {
+			t.Errorf("duplicate recipe id for %q", p.Name)
+		}
+		seen[p.ID] = true
+		if p.Group != "RECIPE" {
+			t.Errorf("%s: group = %q, want RECIPE", p.Name, p.Group)
+		}
+		if err := validateLookParams(p.Params, false); err != nil {
+			t.Errorf("%s failed look validation: %v", p.Name, err)
+		}
+		if p.Params.Grain <= 0 || !p.Params.GrainSet {
+			t.Errorf("%s: unsettled grain %.2f set=%v", p.Name, p.Params.Grain, p.Params.GrainSet)
+		}
+	}
+}

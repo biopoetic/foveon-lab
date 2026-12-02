@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // Task 43: chroma structure the high-ISO frame has and its own ISO 100 frame

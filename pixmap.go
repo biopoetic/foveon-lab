@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // pixmap-study (task 25, part 1): how much can a global per-pixel colour

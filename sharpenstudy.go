@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // foveon-lab sharpen-study: how much of the Quattro raw base's held-out error

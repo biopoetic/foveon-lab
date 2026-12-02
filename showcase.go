@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // showcase: given frames and crop boxes, write the same pixels from the

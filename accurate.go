@@ -704,7 +704,7 @@ func layersSource(ph *Photo, p preset.Params) (string, bool) {
 		// a lab scanner does not know the camera, and the scan is measured
 		// against that render. Its film model is fitted to the sRGB response
 		// (render.newColorScan), so the camera's layer source must not run.
-		if p.Paper == render.PaperScan {
+		if render.IsScanPaper(p.Paper) {
 			return "", false
 		}
 		src := "film"

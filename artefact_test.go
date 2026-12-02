@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // Synthetic checks for the task 43 chroma-structure measure. They pin what the

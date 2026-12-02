@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // Measurements for sharpen-study (TASK-90): how much of the Quattro raw

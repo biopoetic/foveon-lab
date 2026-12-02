@@ -16,5 +16,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
+      - run: go vet -tags research .
       - run: go test ./...
+      - run: go test -tags research .
       - run: go build .

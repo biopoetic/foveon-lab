@@ -133,15 +133,24 @@ func ColorNegPushes(key string) []FilmPush {
 // default).
 func ColorPapers() []string { return colorNegs().order }
 
-// PaperScan is the pseudo-paper that shows a colour negative as a scan
-// instead of a print. It is a distinct value, not "": old edits and presets
-// saved before the scan existed have no paper at all, and those must keep
-// printing on the first colour paper (see colorFilmOnPush), while a scan is
-// something the photographer chose explicitly.
-const PaperScan = "scan"
+// PaperScan, PaperScanFrontier and PaperScanNoritsu are the pseudo-papers that
+// show a colour negative as a scan instead of an optical RA-4 print. They are
+// distinct values, not "": old edits and presets saved before scans existed
+// have no paper at all, and those must keep printing on the first colour paper
+// (see colorFilmOnPush).
+const (
+	PaperScan         = "scan"
+	PaperScanFrontier = "scan-frontier"
+	PaperScanNoritsu  = "scan-noritsu"
+)
+
+// IsScanPaper reports whether paper asks for any colour negative scan profile.
+func IsScanPaper(paper string) bool { return isScanPaper(paper) }
 
 // isScanPaper reports whether paper asks for a colour negative's scan.
-func isScanPaper(paper string) bool { return paper == PaperScan }
+func isScanPaper(paper string) bool {
+	return paper == PaperScan || paper == PaperScanFrontier || paper == PaperScanNoritsu
+}
 
 // PaperInfo is a printing paper in the library, for the editor's Paper
 // menu: Kind "bw" (Papers, printed at a contrast grade) or "colour"
@@ -166,12 +175,22 @@ func PaperList() []PaperInfo {
 		p := colorNegs().papers[name]
 		out = append(out, PaperInfo{p.Paper, p.Src, p.URL, "colour"})
 	}
-	out = append(out, PaperInfo{PaperScan,
-		"A generic scan of the colour negative: its Status M densities less its own D-min " +
-			"(the orange mask), inverted with one fixed negative gamma and a black level, " +
-			"grey-balanced at the film's mid-grey, and mapped by one fixed negative profile; " +
-			"no paper is printed",
-		"", "colour"})
+	out = append(out,
+		PaperInfo{PaperScan,
+			"A generic neutral scan of the colour negative: its Status M densities less its own D-min " +
+				"(the orange mask), inverted with one fixed negative gamma and a black level, " +
+				"grey-balanced at the film's mid-grey, and mapped by one fixed negative profile; " +
+				"no paper is printed",
+			"", "colour"},
+		PaperInfo{PaperScanFrontier,
+			"Frontier-style lab scan on the film's measured Status M densities: punchier midtone " +
+				"contrast, a subtle shadow lift, and stronger red-green separation with neutral greys preserved",
+			"", "colour"},
+		PaperInfo{PaperScanNoritsu,
+			"Noritsu-style lab scan on the film's measured Status M densities: gentler contrast, " +
+				"open highlight roll-off, and clean neutral colour separation",
+			"", "colour"},
+	)
 	return out
 }
 
@@ -482,16 +501,19 @@ func newColorNeg(d *colorNegData, pp *colorPaperData, sensor string, push float6
 		return nil
 	}
 	f.readLam, f.greyRMS, f.filtration = bestLam, math.Sqrt(best/7), bestLg
-	// The print table for a filtration: the solved one, or the darkroom's
-	// own (ColorPrint) on top of it.
-	f.printLUT = func(lg [3]float64) []float32 {
+	midNeg := negAt(lgGrey)
+	midM := [3]float64{midNeg[0] - dminM[0], midNeg[1] - dminM[1], midNeg[2] - dminM[2]}
+	// The print table for a filtration (and optional DIR inter-image strength):
+	// the solved one, or the darkroom's own (ColorPrint) on top of it.
+	f.printLUT = func(lg [3]float64, dir float64) []float32 {
 		lut := make([]float32, cfLutN*cfLutN*cfLutN*3)
 		step := cfLutDMax / (cfLutN - 1)
 		parallelRows(cfLutN, func(a0, a1 int) {
 			for a := a0; a < a1; a++ {
 				for b := 0; b < cfLutN; b++ {
 					for c := 0; c < cfLutN; c++ {
-						rgb := printRGB([3]float64{float64(a) * step, float64(b) * step, float64(c) * step}, lg, bestPinv)
+						D := applyDIR([3]float64{float64(a) * step, float64(b) * step, float64(c) * step}, dminM, midM, dir)
+						rgb := printRGB(D, lg, bestPinv)
 						i := ((a*cfLutN+b)*cfLutN + c) * 3
 						for k := 0; k < 3; k++ {
 							lut[i+k] = float32(-math.Log10(math.Max(1e-7, rgb[k])))
@@ -502,7 +524,7 @@ func newColorNeg(d *colorNegData, pp *colorPaperData, sensor string, push float6
 		})
 		return lut
 	}
-	f.lut = f.printLUT(bestLg)
+	f.lut = f.printLUT(bestLg, 0)
 	return f
 }
 
@@ -732,10 +754,86 @@ func scanAB(r, g, b float64) (a, bb float64) {
 	return 500 * (fx - fy), 200 * (fy - fz)
 }
 
-// newColorScan prepares negative d as a scan for sensor, at push stops,
-// with the scanner's exposure exp and its per-frame levels lv (nil = the
-// fixed curve).
-func newColorScan(d *colorNegData, sensor string, push, exp float64, lv *ScanLevels) *colorFilm {
+// applyDIR models Development Inhibitor Releasing (DIR) couplers in a colour
+// negative: a strongly exposed layer releases inhibitor that restrains
+// neighbouring layers in proportion to normalized density excess above base.
+// Any neutral exposure (equal normalized densities across R/G/B) is an exact
+// fixed point; dir == 0 returns D unchanged.
+func applyDIR(D, dmin, mid [3]float64, dir float64) [3]float64 {
+	if dir <= 0 {
+		return D
+	}
+	if dir > 1 {
+		dir = 1
+	}
+	const dirMax = 0.45
+	s := dirMax * dir
+	var e, u, m [3]float64
+	for k := 0; k < 3; k++ {
+		e[k] = math.Max(0, D[k]-dmin[k])
+		m[k] = math.Max(mid[k], 0.1)
+		u[k] = e[k] / m[k]
+	}
+	um := (u[0] + u[1] + u[2]) / 3
+	var out [3]float64
+	for k := 0; k < 3; k++ {
+		out[k] = dmin[k] + math.Max(0, e[k]+s*(u[k]-um)*m[k])
+	}
+	return out
+}
+
+// scanStyle holds the tone and row-normalized colour matrix of a lab scanner
+// profile on top of the generic scan inversion (PaperScan is the identity).
+type scanStyle struct {
+	mat      [9]float64 // row-normalized 3x3 applied after scanProfile
+	gamma    float64    // contrast exponent around 0.18 mid-grey (1 = generic)
+	lift     float64    // linear shadow floor lift (0 = generic)
+	shoulder float64    // highlight knee scaling (1 = generic)
+}
+
+func scanStyleFor(paper string) scanStyle {
+	switch paper {
+	case PaperScanFrontier:
+		// Fuji Frontier SP-3000 style: punchier midtone contrast, subtle open
+		// shadow floor, stronger red-green separation with rich emerald greens;
+		// rows sum to 1 so neutral grey stays neutral.
+		return scanStyle{
+			mat: [9]float64{
+				1.10, -0.08, -0.02,
+				-0.05, 1.09, -0.04,
+				-0.02, 0.04, 0.98,
+			},
+			gamma:    1.08,
+			lift:     0.004,
+			shoulder: 0.96,
+		}
+	case PaperScanNoritsu:
+		// Noritsu HS-1800 style: gentler contrast, open highlight roll-off,
+		// clean crisp blues and neutral skin; rows sum to 1.
+		return scanStyle{
+			mat: [9]float64{
+				1.05, -0.04, -0.01,
+				-0.02, 1.04, -0.02,
+				-0.03, -0.02, 1.05,
+			},
+			gamma:    0.94,
+			lift:     0.002,
+			shoulder: 1.08,
+		}
+	default:
+		return scanStyle{
+			mat:      [9]float64{1, 0, 0, 0, 1, 0, 0, 0, 1},
+			gamma:    1,
+			lift:     0,
+			shoulder: 1,
+		}
+	}
+}
+
+// newColorScan prepares negative d as a scan (PaperScan, PaperScanFrontier or
+// PaperScanNoritsu) for sensor, at push stops, with the scanner's exposure exp,
+// optional DIR coupler strength dir, and per-frame levels lv (nil = fixed curve).
+func newColorScan(d *colorNegData, paper, sensor string, push, exp, dir float64, lv *ScanLevels) *colorFilm {
 	S := layerSens(sensor)
 	if S == nil {
 		return nil
@@ -768,10 +866,15 @@ func newColorScan(d *colorNegData, sensor string, push, exp float64, lv *ScanLev
 		gain[k] = scanMidGrey / math.Max(scanCurve(mid[k]), 1e-9) * math.Exp2(-exp)
 	}
 	prof := scanProfile()
+	style := scanStyleFor(paper)
+	if paper != PaperScan {
+		prof = mul33(style.mat, prof)
+	}
 	// core: the negative's densities -> the scan's linear sRGB (steps 2-5).
 	// The scanner's levels (lv) set the frame's black and white points in
 	// the density before the fixed inversion (task 89).
 	core := func(D [3]float64) [3]float64 {
+		D = applyDIR(D, dmin, mid, dir)
 		var L [3]float64
 		for k := 0; k < 3; k++ {
 			L[k] = scanCurve(lv.apply(k, D[k]-dmin[k])) * gain[k]
@@ -786,6 +889,17 @@ func newColorScan(d *colorNegData, sensor string, push, exp float64, lv *ScanLev
 		Y := 0.2126*rgb[0] + 0.7152*rgb[1] + 0.0722*rgb[2]
 		if Y > 0 {
 			Y2 := scanTone(Y)
+			if paper != PaperScan {
+				// Pivot contrast gently around 0.18 mid-grey, apply highlight
+				// shoulder adjustment and subtle lab shadow floor.
+				Y2 = scanMidGrey * math.Pow(math.Max(Y2/scanMidGrey, 1e-9), style.gamma)
+				if style.shoulder != 1 && Y2 > scanMidGrey {
+					hi := (Y2 - scanMidGrey) / (1 - scanMidGrey)
+					hi = hi / (1 + (style.shoulder-1)*0.25*hi)
+					Y2 = scanMidGrey + hi*(1-scanMidGrey)
+				}
+				Y2 = style.lift + (1-style.lift)*math.Min(1, Y2)
+			}
 			for k := range rgb {
 				rgb[k] *= Y2 / Y
 			}
@@ -892,12 +1006,16 @@ func newColorScan(d *colorNegData, sensor string, push, exp float64, lv *ScanLev
 // is the scanner's per-frame levels, which are part of the scan's table.
 type ColorPrint struct {
 	Y, M, C, Exp float64
+	DIR          float64 // DIR coupler inter-image strength (0-1)
 	Scan         *ScanLevels
 }
 
 // key identifies cp in caches.
 func (cp ColorPrint) key() string {
 	k := fmt.Sprintf("cp:%g,%g,%g,%g", cp.Y, cp.M, cp.C, cp.Exp)
+	if cp.DIR != 0 {
+		k += fmt.Sprintf("|dir:%g", cp.DIR)
+	}
 	if cp.Scan != nil {
 		k += "|" + cp.Scan.key()
 	}

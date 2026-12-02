@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // field-study (task 23, part 1): measure the spatial colour field of the

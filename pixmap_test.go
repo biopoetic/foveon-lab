@@ -1,3 +1,5 @@
+//go:build research
+
 package main
 
 // The pixmap study's machinery: interpolation, the normal equations and the
