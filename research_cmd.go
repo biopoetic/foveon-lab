@@ -34,6 +34,9 @@ func researchCommand(desk string) bool {
 	case "sharpen-radius":
 		sharpenRadiusCommand(desk)
 		return true
+	case "oldbody-gap":
+		oldBodyGap93Command(desk)
+		return true
 	}
 	return false
 }
