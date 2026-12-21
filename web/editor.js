@@ -9,7 +9,7 @@ const GROUPS = {
   detail: ["sharpness","sppDetail","chromaSmooth"],
   layer: ["layerBottom","layerMiddle","layerTop","filter"],
   film: ["grain","halation","bloom","filmWidth","film","developer","devTime","push","filter","paper","grade","ccY","ccM","ccC","printExp","dirCouplers","nd","ndMetered","gnd","gndAngle","gndPos","gndSoft"],
-  grading: ["splitShadowHue","splitShadowSat","splitHighHue","splitHighSat","splitBalance","vignetteAmount","vignetteMid"],
+  grading: ["curveL","curveR","curveG","curveB","splitShadowHue","splitShadowSat","splitHighHue","splitHighSat","splitBalance","vignetteAmount","vignetteMid"],
   geometry: [], snapshots: [], export: [], keys: [],
 };
 const GROUPS_CLOSED = new Set(store.get("groupsClosed", ["keys", "snapshots", "grading"]));
@@ -994,8 +994,11 @@ function syncSliders(){
   }
   syncFilm();
   for (const [g, keys] of Object.entries(GROUPS)){
-    const ch = keys.some(k => typeof NEUTRAL[k] === "string" || typeof NEUTRAL[k] === "boolean"
-      ? (S.params[k] || "") !== (S.base[k] || "") : Math.abs((S.params[k] ?? NEUTRAL[k]) - (S.base[k] ?? NEUTRAL[k])) > 1e-9);
+    const ch = keys.some(k => {
+      if (k.startsWith("curve")) return JSON.stringify(S.params[k] || null) !== JSON.stringify(S.base[k] || null);
+      return typeof NEUTRAL[k] === "string" || typeof NEUTRAL[k] === "boolean"
+        ? (S.params[k] || "") !== (S.base[k] || "") : Math.abs((S.params[k] ?? NEUTRAL[k]) - (S.base[k] ?? NEUTRAL[k])) > 1e-9;
+    });
     document.querySelector(`#panel .grp[data-g="${g}"]`)?.classList.toggle("changed", ch);
   }
   const m = S.params.colorMode;
@@ -1005,10 +1008,176 @@ function syncSliders(){
   updateIRNote();
   paintAllFaders();
   syncSignalFlow();
+  drawCurveUI();
 }
 
 function current(){ return S.idx >= 0 ? S.list[S.idx] : null; }
-function dirty(){ return Object.keys(NEUTRAL).some(k => typeof NEUTRAL[k] === "string" ? (S.params[k] || "") !== (S.base[k] || "") : Math.abs(S.params[k] - S.base[k]) > 1e-9); }
+function dirty(){ return Object.keys(NEUTRAL).some(k => {
+  if (k.startsWith("curve")) return JSON.stringify(S.params[k] || null) !== JSON.stringify(S.base[k] || null);
+  return typeof NEUTRAL[k] === "string" ? (S.params[k] || "") !== (S.base[k] || "") : Math.abs(S.params[k] - S.base[k]) > 1e-9;
+}); }
+
+// ---------- Interactive Tone Curve UI ----------
+const CURVE_UI = {ch: "curveL", drag: -1};
+const CURVE_COLS = {curveL: "#f0b342", curveR: "#f05d5e", curveG: "#48d597", curveB: "#4aa3ff"};
+function curvePtsOf(ch){
+  const pts = S.params?.[ch];
+  return (Array.isArray(pts) && pts.length >= 2) ? pts : [{x: 0, y: 0}, {x: 1, y: 1}];
+}
+function evalMonotoneCurve(pts){
+  const p = pts.slice().sort((a, b) => a.x - b.x);
+  const n = p.length, h = [], d = [], m = new Array(n).fill(0);
+  for (let i = 0; i < n - 1; i++){ h[i] = Math.max(1e-4, p[i+1].x - p[i].x); d[i] = (p[i+1].y - p[i].y) / h[i]; }
+  m[0] = d[0]; m[n-1] = d[n-2];
+  for (let i = 1; i < n - 1; i++){
+    if (d[i-1] * d[i] <= 0) m[i] = 0;
+    else { const w1 = 2*h[i] + h[i-1], w2 = h[i] + 2*h[i-1]; m[i] = (w1 + w2) / (w1/d[i-1] + w2/d[i]); }
+  }
+  for (let i = 0; i < n - 1; i++){
+    if (Math.abs(d[i]) < 1e-9){ m[i] = m[i+1] = 0; continue; }
+    const a = m[i]/d[i], b = m[i+1]/d[i], s = Math.hypot(a, b);
+    if (s > 3){ const t = 3/s; m[i] = t*a*d[i]; m[i+1] = t*b*d[i]; }
+  }
+  const out = new Float32Array(256);
+  let seg = 0;
+  for (let i = 0; i < 256; i++){
+    const x = i / 255;
+    let y;
+    if (x <= p[0].x) y = p[0].y;
+    else if (x >= p[n-1].x) y = p[n-1].y;
+    else {
+      while (seg < n - 2 && x > p[seg+1].x) seg++;
+      const t = (x - p[seg].x) / h[seg], t2 = t*t, t3 = t2*t;
+      y = (2*t3-3*t2+1)*p[seg].y + (t3-2*t2+t)*h[seg]*m[seg] + (-2*t3+3*t2)*p[seg+1].y + (t3-t2)*h[seg]*m[seg+1];
+    }
+    out[i] = Math.max(0, Math.min(1, y));
+  }
+  return out;
+}
+function drawCurveUI(){
+  const cv = $("#curveCv");
+  if (!cv) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cw = Math.max(256, Math.round((cv.clientWidth || 256) * dpr));
+  const ch = Math.max(168, Math.round((cv.clientHeight || 168) * dpr));
+  if (cv.width !== cw || cv.height !== ch){ cv.width = cw; cv.height = ch; }
+  const c = cv.getContext("2d");
+  c.clearRect(0, 0, cw, ch);
+  // Subtle histogram backdrop
+  if (typeof SCOPE_BUF !== "undefined" && SCOPE_BUF?.hist){
+    const histIdx = {curveL: 3, curveR: 0, curveG: 1, curveB: 2}[CURVE_UI.ch] ?? 3;
+    const h = SCOPE_BUF.hist[histIdx];
+    let top = 1;
+    for (let i = 2; i < 254; i++) top = Math.max(top, h[i]);
+    c.fillStyle = "rgba(180,195,220,.11)";
+    c.beginPath(); c.moveTo(0, ch);
+    for (let i = 0; i < 256; i++) c.lineTo(i * cw / 255, ch - Math.min(ch * 0.9, ch * 0.9 * h[i] / top));
+    c.lineTo(cw, ch); c.closePath(); c.fill();
+  }
+  // 4x4 grid + diagonal
+  c.strokeStyle = "rgba(255,255,255,.07)"; c.lineWidth = 1;
+  c.beginPath();
+  for (let i = 1; i < 4; i++){
+    const x = Math.round(cw * i / 4) + 0.5, y = Math.round(ch * i / 4) + 0.5;
+    c.moveTo(x, 0); c.lineTo(x, ch); c.moveTo(0, y); c.lineTo(cw, y);
+  }
+  c.moveTo(0, ch); c.lineTo(cw, 0);
+  c.stroke();
+  // Draw inactive channels dimmed, active channel bright
+  for (const k of ["curveR", "curveG", "curveB", "curveL"]){
+    const active = k === CURVE_UI.ch;
+    if (!active && !(S.params?.[k]?.length >= 2)) continue;
+    const lut = evalMonotoneCurve(curvePtsOf(k));
+    c.strokeStyle = CURVE_COLS[k];
+    c.globalAlpha = active ? 1 : 0.32;
+    c.lineWidth = active ? 2 * dpr : 1.2 * dpr;
+    c.beginPath();
+    for (let i = 0; i < 256; i++){
+      const x = i * cw / 255, y = (1 - lut[i]) * ch;
+      if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.stroke();
+  }
+  c.globalAlpha = 1;
+  // Control points for active channel
+  const pts = curvePtsOf(CURVE_UI.ch);
+  for (let i = 0; i < pts.length; i++){
+    const px = pts[i].x * cw, py = (1 - pts[i].y) * ch;
+    c.beginPath(); c.arc(px, py, (i === CURVE_UI.drag ? 5.5 : 4.2) * dpr, 0, Math.PI * 2);
+    c.fillStyle = "#090b0f"; c.fill();
+    c.lineWidth = 2 * dpr; c.strokeStyle = CURVE_COLS[CURVE_UI.ch]; c.stroke();
+  }
+}
+function curveInit(){
+  const cv = $("#curveCv");
+  if (!cv) return;
+  document.querySelectorAll(".curveHead .cTab").forEach(b => {
+    b.onclick = () => {
+      CURVE_UI.ch = b.dataset.ch;
+      document.querySelectorAll(".curveHead .cTab").forEach(x => x.classList.toggle("on", x === b));
+      drawCurveUI();
+    };
+  });
+  const setPts = pts => {
+    if (!S.params) return;
+    S.params[CURVE_UI.ch] = pts;
+    syncSliders(); scheduleRender();
+  };
+  $("#curveReset").onclick = () => setPts(null);
+  $("#curveSCurve").onclick = () => setPts([{x:0,y:0},{x:0.25,y:0.20},{x:0.5,y:0.5},{x:0.75,y:0.80},{x:1,y:1}]);
+  $("#curveMatte").onclick = () => setPts([{x:0,y:0.07},{x:0.25,y:0.24},{x:0.75,y:0.78},{x:1,y:0.96}]);
+  const ptAt = e => {
+    const r = cv.getBoundingClientRect();
+    return {x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
+            y: Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height))};
+  };
+  const findHit = (pts, p) => {
+    let best = -1, bd = 0.065;
+    pts.forEach((q, i) => { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd){ bd = d; best = i; } });
+    return best;
+  };
+  cv.addEventListener("mousedown", e => {
+    if (!S.params) return;
+    const p = ptAt(e);
+    let pts = curvePtsOf(CURVE_UI.ch).map(q => ({x: q.x, y: q.y}));
+    const hit = findHit(pts, p);
+    if (e.button === 2){
+      if (hit > 0 && hit < pts.length - 1){ pts.splice(hit, 1); setPts(pts); }
+      return;
+    }
+    if (hit >= 0){
+      CURVE_UI.drag = hit;
+    } else if (pts.length < 16){
+      pts.push(p);
+      pts.sort((a, b) => a.x - b.x);
+      CURVE_UI.drag = pts.indexOf(p);
+      setPts(pts);
+    }
+  });
+  cv.addEventListener("contextmenu", e => e.preventDefault());
+  cv.addEventListener("dblclick", e => {
+    if (!S.params) return;
+    let pts = curvePtsOf(CURVE_UI.ch).map(q => ({x: q.x, y: q.y}));
+    const hit = findHit(pts, ptAt(e));
+    if (hit > 0 && hit < pts.length - 1){ pts.splice(hit, 1); setPts(pts); }
+  });
+  window.addEventListener("mousemove", e => {
+    if (CURVE_UI.drag < 0 || !S.params) return;
+    const p = ptAt(e);
+    let pts = curvePtsOf(CURVE_UI.ch).map(q => ({x: q.x, y: q.y}));
+    const i = CURVE_UI.drag;
+    if (i < 0 || i >= pts.length) return;
+    if (i === 0) p.x = Math.min(pts[1].x - 0.02, p.x);
+    else if (i === pts.length - 1) p.x = Math.max(pts[i-1].x + 0.02, p.x);
+    else p.x = Math.max(pts[i-1].x + 0.02, Math.min(pts[i+1].x - 0.02, p.x));
+    pts[i] = {x: +p.x.toFixed(4), y: +p.y.toFixed(4)};
+    S.params[CURVE_UI.ch] = pts;
+    drawCurveUI(); scheduleRender();
+  });
+  window.addEventListener("mouseup", () => {
+    if (CURVE_UI.drag >= 0){ CURVE_UI.drag = -1; syncSliders(); }
+  });
+}
 
 // The app opens in the editor on the neutral development (what Sigma Photo
 // Pro would show), not on the grid of looks: a newcomer wants to see and

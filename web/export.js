@@ -605,6 +605,7 @@ function afterBig(){
   if (VIEW.clip) paintClipOverlay(SCOPE_BUF);
   const n = px.length / 4;
   drawScope();
+  if (typeof drawCurveUI === "function") drawCurveUI();
   const hiPct = 100 * hi / n, loPct = 100 * lo / n;
   $("#ledHi")?.classList.toggle("hot", hiPct >= 1.0);
   $("#ledLo")?.classList.toggle("hot", loPct >= 2.0);

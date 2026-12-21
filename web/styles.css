@@ -756,6 +756,23 @@ body.empty header label.chk,body.empty header #folders,body.empty header #cardBt
 svg.ic{width:14px;height:14px;vertical-align:-2px;display:inline-block}
 
 /* Dichroic Enlarger Head & Paper Grade 00-5 Bank */
+/* Interactive Tone Curve Bay */
+.curveBay{
+  background:var(--well);border:1px solid #2b3140;border-radius:5px;padding:7px;margin-bottom:8px;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.8);
+}
+.curveHead{display:flex;align-items:center;gap:3px;margin-bottom:6px}
+.curveHead .cTab{padding:2px 7px;font:700 10px/1.2 var(--mono);letter-spacing:.05em;color:var(--dim)}
+.curveHead .cTab.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.curveHead .cTab.r.on{border-color:var(--foveon-r);color:var(--foveon-r);background:rgba(240,93,94,.16)}
+.curveHead .cTab.g.on{border-color:var(--foveon-g);color:var(--foveon-g);background:rgba(72,213,151,.16)}
+.curveHead .cTab.b.on{border-color:var(--foveon-b);color:var(--foveon-b);background:rgba(74,163,255,.16)}
+.curveHead .cPre{padding:2px 6px;font:700 10px/1.2 var(--mono);color:var(--dim)}
+#curveCv{
+  width:100%;height:168px;display:block;border-radius:3px;
+  background:#07090d;border:1px solid #232836;cursor:crosshair;touch-action:none;
+}
+
 .dichroicHead{
   background:linear-gradient(180deg,#12151d 0%,#0c0e14 100%);
   border:1px solid #2b3140;border-radius:5px;padding:8px 9px;margin-top:8px;

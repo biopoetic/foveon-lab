@@ -191,6 +191,24 @@ func validateLookParams(p preset.Params, nested bool) error {
 			return err
 		}
 	}
+	for _, cc := range []struct {
+		name string
+		pts  []preset.CurvePt
+	}{
+		{"curveL", p.CurveL.Slice()}, {"curveR", p.CurveR.Slice()}, {"curveG", p.CurveG.Slice()}, {"curveB", p.CurveB.Slice()},
+	} {
+		if len(cc.pts) > 32 {
+			return fmt.Errorf("%s has %d points, max 32", cc.name, len(cc.pts))
+		}
+		for _, pt := range cc.pts {
+			if err := finite(cc.name+".x", pt.X, 0, 1); err != nil {
+				return err
+			}
+			if err := finite(cc.name+".y", pt.Y, 0, 1); err != nil {
+				return err
+			}
+		}
+	}
 	if p.WhiteBalance < 0 || p.WhiteBalance > 7 {
 		return fmt.Errorf("whiteBalance is %d, want 0…7", p.WhiteBalance)
 	}

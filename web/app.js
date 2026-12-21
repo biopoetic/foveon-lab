@@ -652,6 +652,7 @@ function bind(){
   for (const [id, close] of [["#finishDlg", finishClose], ["#batch", batchClose], ["#publishDlg", publishClose], ["#cardDlg", cardClose], ["#settingsDlg", () => $("#settingsDlg").classList.remove("on")]])
     $(id).addEventListener("click", e => { if (e.target.id === id.slice(1)) close(); });
   cropInit();
+  curveInit();
   try { const v = localStorage.getItem("fl.nr"); if (v !== null) $("#nr").value = v; } catch {}
   $("#nr").onchange = e => { try { localStorage.setItem("fl.nr", e.target.value); } catch {} };
   $("#sppOpen").onclick = () => openInSPP(false);

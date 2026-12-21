@@ -309,8 +309,22 @@
         </div>
           </div>
         </div>
-        <div class="grp" data-g="grading" data-st="darkroom"><div class="gh"><span class="chev">▾</span><span class="gt">Grading &amp; Vignette</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
-          <div class="gb" id="g-grading"></div>
+        <div class="grp" data-g="grading" data-st="darkroom"><div class="gh"><span class="chev">▾</span><span class="gt">Tone Curve &amp; Grading</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+          <div class="gb" id="g-grading">
+            <div class="curveBay">
+              <div class="curveHead">
+                <button class="cTab on" data-ch="curveL" title="Master luminance tone curve">Luma</button>
+                <button class="cTab r" data-ch="curveR" title="Red channel curve">R</button>
+                <button class="cTab g" data-ch="curveG" title="Green channel curve">G</button>
+                <button class="cTab b" data-ch="curveB" title="Blue channel curve">B</button>
+                <span class="spacer"></span>
+                <button class="cPre" id="curveSCurve" title="Apply gentle contrast S-curve to active channel">S</button>
+                <button class="cPre" id="curveMatte" title="Apply matte lifted-black curve to active channel">Matte</button>
+                <button class="cPre" id="curveReset" title="Reset active curve channel to linear">↺</button>
+              </div>
+              <canvas id="curveCv" width="256" height="168" title="Click to add a point, drag to shape, double-click or right-click a point to remove"></canvas>
+            </div>
+          </div>
         </div>
         <div class="grp" data-g="geometry" data-st="sensor"><div class="gh"><span class="chev">▾</span><span class="gt">Geometry</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-geometry">

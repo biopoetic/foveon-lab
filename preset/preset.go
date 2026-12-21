@@ -5,6 +5,7 @@ package preset
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -18,6 +19,60 @@ import (
 	"strings"
 	"unicode/utf8"
 )
+
+// MaxCurvePoints is the maximum number of control points per tone curve.
+const MaxCurvePoints = 16
+
+// CurvePt is one control point (x, y in [0, 1]) on a tone curve.
+type CurvePt struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// CurvePoints is a comparable fixed-capacity tone-curve point list (so Params
+// stays comparable with ==) that marshals/unmarshals as a JSON array.
+type CurvePoints struct {
+	N   int
+	Pts [MaxCurvePoints]CurvePt
+}
+
+// CurvePointsFrom builds a CurvePoints value from pts (clamped to MaxCurvePoints).
+func CurvePointsFrom(pts ...CurvePt) CurvePoints {
+	var c CurvePoints
+	if len(pts) > MaxCurvePoints {
+		pts = pts[:MaxCurvePoints]
+	}
+	c.N = len(pts)
+	copy(c.Pts[:], pts)
+	return c
+}
+
+// Slice returns the active control points.
+func (c CurvePoints) Slice() []CurvePt { return c.Pts[:c.N] }
+
+func (c CurvePoints) MarshalJSON() ([]byte, error) {
+	if c.N == 0 {
+		return []byte("null"), nil
+	}
+	return json.Marshal(c.Pts[:c.N])
+}
+
+func (c *CurvePoints) UnmarshalJSON(b []byte) error {
+	*c = CurvePoints{}
+	if string(b) == "null" {
+		return nil
+	}
+	var pts []CurvePt
+	if err := json.Unmarshal(b, &pts); err != nil {
+		return err
+	}
+	if len(pts) > MaxCurvePoints {
+		return fmt.Errorf("curve has %d points, max %d", len(pts), MaxCurvePoints)
+	}
+	c.N = len(pts)
+	copy(c.Pts[:], pts)
+	return nil
+}
 
 // Params are the SPP adjustment values the preview emulates.
 type Params struct {
@@ -188,6 +243,11 @@ type Params struct {
 	SplitBalance    float64 `json:"splitBalance,omitempty"`    // -1..+1
 	VignetteAmount  float64 `json:"vignetteAmount,omitempty"`  // -1 (darken) .. +1 (brighten)
 	VignetteMid     float64 `json:"vignetteMid,omitempty"`     // 0..1 (0 = default 0.5)
+	// Interactive Tone Curves (master Luma + R, G, B), control points in [0, 1].
+	CurveL CurvePoints `json:"curveL,omitzero"`
+	CurveR CurvePoints `json:"curveR,omitzero"`
+	CurveG CurvePoints `json:"curveG,omitzero"`
+	CurveB CurvePoints `json:"curveB,omitzero"`
 	// SPPFallback (Foveon Lab only; not in SPP's XML) is the mode's SPP
 	// slider bundle, as above. Nil for an ordinary preset.
 	SPPFallback *Params `json:"sppFallback,omitempty"`

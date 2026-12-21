@@ -730,6 +730,7 @@ func renderIntoOpt(b *Base, p preset.Params, c Compensation, deferGrain bool, pu
 	op.forBase(b)
 	dens := densitySetupFor(p)
 	gr := newGrading(b, p, true)
+	tc := newToneCurves(p)
 	// SPP's monochrome grain and the film library's/manual grain are two
 	// different grains. When the mono one is on, it is the grain: the film
 	// grain is skipped so a preset cannot show both at once.
@@ -792,6 +793,7 @@ func renderIntoOpt(b *Base, p preset.Params, c Compensation, deferGrain bool, pu
 					r, g, bl = sg.apply(y*w+x, r, g, bl)
 				}
 				r, g, bl = op.applyMonoTone(r, g, bl)
+				r, g, bl = tc.apply(r, g, bl)
 				r, g, bl = gr.applySplit(r, g, bl)
 				if gain := dens.gain(x, y, w, h) * gr.vigGain(x, y, w, h); gain != 1 {
 					r, g, bl = r*gain, g*gain, bl*gain

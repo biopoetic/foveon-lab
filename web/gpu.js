@@ -14,8 +14,9 @@ const GPU = (() => {
   let base = null;         // {key, w, h, hdr, rgb, aux}
   let fbs = [];            // ping-pong targets {tex, fb}
   let halo = null;         // cached blurred halation map {key, src, r, tex, fb}
-  let luts = null, film = null, filmLen = 0;
+  let luts = null, film = null, filmLen = 0, curveTex = null;
   const lutBuf = new Float32Array(17 * (N + 1));
+  const curveBuf = new Float32Array(4 * 256);
   const localBuf = new Float32Array(64);
   const goctBuf = new Float32Array(18);
   const CF_CACHE_MAX = 16;
@@ -150,9 +151,9 @@ vec3 monoGrainApply8(vec3 v, float n, float gain){
 `;
   // Pass 1: one pixel through pixOp (+ grain), written as 8-bit values.
   const PIX = HEAD + GRAIN + MONO + `
-uniform sampler2D uRGB, uAux, uLut, uFilm, uCFCurve, uLayerTex, uHalo;
+uniform sampler2D uRGB, uAux, uLut, uFilm, uCFCurve, uLayerTex, uHalo, uCurveTex;
 uniform float uHaloK, uBloomK;
-uniform bool uWBUser, uSplitOn;
+uniform bool uWBUser, uSplitOn, uCurveOn;
 uniform vec3 uWBGain, uSplitS, uSplitH;
 uniform float uSplitSSat, uSplitHSat, uSplitMid, uVigAmt, uVigMid;
 uniform highp sampler3D uCFLut;
@@ -272,6 +273,13 @@ vec3 colorFilm(vec3 c){
   vec3 v = texture(uCFLut, vec3(t.b, t.g, t.r)).rgb;   // x = D_B (fastest), y = D_G, z = D_R
   return pow(vec3(10.), -v);
 }
+float sampleCurve(int row, float v){
+  float f = clamp(v, 0., 1.) * 255.;
+  int i = min(int(f), 254);
+  float a = texelFetch(uCurveTex, ivec2(i, row), 0).r;
+  float b = texelFetch(uCurveTex, ivec2(i + 1, row), 0).r;
+  return a + (b - a) * (f - float(i));
+}
 void main(){
   ivec2 q = ivec2(gl_FragCoord.xy);            // image row q.y (row 0 = top)
   vec3 c = texelFetch(uRGB, q, 0).rgb;
@@ -377,6 +385,12 @@ void main(){
     c = vec3(dec(clamp(enc(c.r) + uMonoTone.r, 0., 1.)),
              dec(clamp(enc(c.g) + uMonoTone.g, 0., 1.)),
              dec(clamp(enc(c.b) + uMonoTone.b, 0., 1.)));
+  }
+  if (uCurveOn){
+    vec3 ec = vec3(enc(c.r), enc(c.g), enc(c.b));
+    ec = vec3(sampleCurve(0, ec.r), sampleCurve(0, ec.g), sampleCurve(0, ec.b));
+    ec = vec3(sampleCurve(1, ec.r), sampleCurve(2, ec.g), sampleCurve(3, ec.b));
+    c = vec3(dec(ec.r), dec(ec.g), dec(ec.b));
   }
   if (uSplitOn){
     vec3 ec = vec3(enc(c.r), enc(c.g), enc(c.b));
@@ -542,7 +556,7 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
       ctxBound = true;
       cv.addEventListener("webglcontextlost", e => {
         e.preventDefault();
-        gl = null; base = null; luts = null; film = null; filmLen = 0; halo = null; fbs = []; cfCache.clear();
+        gl = null; base = null; luts = null; film = null; filmLen = 0; curveTex = null; halo = null; fbs = []; cfCache.clear();
         if (onLost) onLost();
       });
       cv.addEventListener("webglcontextrestored", () => {
@@ -629,6 +643,16 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, fn, 1, gl.RED, gl.FLOAT, fd);
       }
     }
+    if (r.curveLut && r.curveLut.length === 1024){
+      curveBuf.set(r.curveLut);
+      if (!curveTex){
+        curveTex = tex(256, 4, gl.R32F, gl.RED, gl.FLOAT, curveBuf);
+      } else {
+        gl.bindTexture(gl.TEXTURE_2D, curveTex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 4, gl.RED, gl.FLOAT, curveBuf);
+      }
+    }
   }
   const rows3 = m => m ? [m.slice(0, 3), m.slice(3, 6), m.slice(6, 9)].flat() : [1, 0, 0, 0, 1, 0, 0, 0, 1];
   const K7 = (() => { const k = []; let s = 0; for (let i = -3; i <= 3; i++){ k.push(Math.exp(-i * i / 2)); s += Math.exp(-i * i / 2); } return k.map(v => v / s); })();
@@ -704,6 +728,8 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
     const P = progs.pix, u = P.u; gl.useProgram(P.p);
     bind(P, "uRGB", 0, base.rgb); bind(P, "uAux", 1, base.aux); bind(P, "uLut", 2, luts); bind(P, "uFilm", 3, film || luts);
     bind(P, "uHalo", 7, haloTex || luts);
+    bind(P, "uCurveTex", 8, (r.curveLut && curveTex) ? curveTex : luts);
+    gl.uniform1i(u.uCurveOn, (r.curveLut && curveTex) ? 1 : 0);
     gl.uniform1f(u.uHaloK, haloTex ? (r.haloK || 0) : 0);
     gl.uniform1f(u.uBloomK, haloTex ? (r.bloomK || 0) : 0);
     gl.uniform1i(u.uWBUser, r.wbGain ? 1 : 0);
