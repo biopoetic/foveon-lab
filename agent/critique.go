@@ -125,12 +125,40 @@ func splitSettings(text string) (string, map[string]float64, *Crop) {
 	var crop *Crop
 	if err := json.Unmarshal([]byte(strings.TrimSpace(text[m[2]:m[3]])), &body); err == nil {
 		if len(body.Settings) > 0 {
-			settings = body.Settings
+			settings = clampCritiqueSettings(body.Settings)
 		}
 		crop = body.Crop.normalized()
 	}
 	clean := strings.TrimSpace(text[:m[0]] + text[m[1]:])
 	return clean, settings, crop
+}
+
+func clampCritiqueSettings(in map[string]float64) map[string]float64 {
+	bounds := map[string][2]float64{
+		"exposure": {-2, 2}, "contrast": {-2, 2}, "blackness": {-2, 2}, "highlight": {-2, 2},
+		"fillLight": {-2, 2}, "saturation": {-2, 2}, "sharpness": {-2, 2},
+		"sppDetail": {-1, 1}, "chromaSmooth": {0, 1},
+		"r": {0.7, 1.3}, "g": {0.7, 1.3}, "b": {0.7, 1.3},
+		"wbTemp": {-1, 1}, "wbTint": {-1, 1},
+		"bloom": {0, 1}, "halation": {0, 1},
+		"vignetteAmount": {-1, 1}, "vignetteMid": {0.05, 0.95},
+		"splitShadowHue": {0, 360}, "splitShadowSat": {0, 1},
+		"splitHighHue": {0, 360}, "splitHighSat": {0, 1}, "splitBalance": {-1, 1},
+	}
+	out := make(map[string]float64, len(in))
+	for k, v := range in {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+		if b, ok := bounds[k]; ok {
+			v = clamp(v, b[0], b[1])
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // normalized clamps a suggested crop to the frame, and drops one that would

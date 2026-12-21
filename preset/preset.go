@@ -176,6 +176,18 @@ type Params struct {
 	// colour blotches of a high-ISO Foveon frame at render time, 0 (off, the
 	// default) to 1. See render/chromasmooth.go.
 	ChromaSmooth float64 `json:"chromaSmooth,omitempty"`
+	// Creative grading & optical bloom (Foveon Lab only; not in SPP's XML).
+	// All zero by default (exact no-op on existing presets and byte-pinned tests).
+	WBTemp          float64 `json:"wbTemp,omitempty"`          // -1 (cool) .. +1 (warm)
+	WBTint          float64 `json:"wbTint,omitempty"`          // -1 (green) .. +1 (magenta)
+	Bloom           float64 `json:"bloom,omitempty"`           // 0..1 neutral optical highlight glow
+	SplitShadowHue  float64 `json:"splitShadowHue,omitempty"`  // 0..360 deg
+	SplitShadowSat  float64 `json:"splitShadowSat,omitempty"`  // 0..1
+	SplitHighHue    float64 `json:"splitHighHue,omitempty"`    // 0..360 deg
+	SplitHighSat    float64 `json:"splitHighSat,omitempty"`    // 0..1
+	SplitBalance    float64 `json:"splitBalance,omitempty"`    // -1..+1
+	VignetteAmount  float64 `json:"vignetteAmount,omitempty"`  // -1 (darken) .. +1 (brighten)
+	VignetteMid     float64 `json:"vignetteMid,omitempty"`     // 0..1 (0 = default 0.5)
 	// SPPFallback (Foveon Lab only; not in SPP's XML) is the mode's SPP
 	// slider bundle, as above. Nil for an ordinary preset.
 	SPPFallback *Params `json:"sppFallback,omitempty"`

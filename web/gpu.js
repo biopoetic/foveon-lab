@@ -14,7 +14,10 @@ const GPU = (() => {
   let base = null;         // {key, w, h, hdr, rgb, aux}
   let fbs = [];            // ping-pong targets {tex, fb}
   let halo = null;         // cached blurred halation map {key, src, r, tex, fb}
-  let luts = null, film = null;
+  let luts = null, film = null, filmLen = 0;
+  const lutBuf = new Float32Array(17 * (N + 1));
+  const localBuf = new Float32Array(64);
+  const goctBuf = new Float32Array(18);
   const CF_CACHE_MAX = 16;
   const cfCache = new Map();   // colour film key -> {lut (3-D), curve, hdr}, LRU order
 
@@ -148,13 +151,16 @@ vec3 monoGrainApply8(vec3 v, float n, float gain){
   // Pass 1: one pixel through pixOp (+ grain), written as 8-bit values.
   const PIX = HEAD + GRAIN + MONO + `
 uniform sampler2D uRGB, uAux, uLut, uFilm, uCFCurve, uLayerTex, uHalo;
-uniform float uHaloK;
+uniform float uHaloK, uBloomK;
+uniform bool uWBUser, uSplitOn;
+uniform vec3 uWBGain, uSplitS, uSplitH;
+uniform float uSplitSSat, uSplitHSat, uSplitMid, uVigAmt, uVigMid;
 uniform highp sampler3D uCFLut;
 uniform bool uCF;
 uniform vec3 uCFInv[3], uCFA[3], uCFB[3];   // linear sRGB -> layers; root-polynomial (r,g,b) and (√rg,√gb,√rb) rows
 uniform float uCFH, uCFExp, uCFDmax, uCFN, uCFLgMin, uCFLgMax, uCFCurveN, uCFBlack;
 uniform bool uCFIR;   // EIR: the first layer's exposure is the false-colour IR estimate
-uniform int uW, uH, uFlipOut;
+uniform int uW, uH;
 uniform bool uUndo, uUndoGamma, uMeasured, uMono, uFilmTone, uWB, uWBTaste, uMM, uMMTaste, uFillABCK, uFillLocal;
 uniform int uLayerMode;   // 0 none, 1 matrix, 2 mono weights
 uniform vec3 uUndoM[3], uLayerM[3], uLayerMono, uWBM[3], uMMM[3], uGain, uTint;
@@ -269,11 +275,13 @@ vec3 colorFilm(vec3 c){
 void main(){
   ivec2 q = ivec2(gl_FragCoord.xy);            // image row q.y (row 0 = top)
   vec3 c = texelFetch(uRGB, q, 0).rgb;
-  // render/film.go addHalo: returned light in linear space before tone.
-  if (uHaloK > 0.){
-    float h = uHaloK * texelFetch(uHalo, q, 0).r;
-    c.r += h; c.g += 0.2 * h;
+  // render/film.go addHalo + render/grading.go addBloom & applyWB in linear space before tone.
+  if (uHaloK > 0. || uBloomK > 0.){
+    vec2 hb = texelFetch(uHalo, q, 0).rg;
+    if (uHaloK > 0.){ float h = uHaloK * hb.r; c.r += h; c.g += 0.2 * h; }
+    if (uBloomK > 0.){ c += vec3(uBloomK * hb.g); }
   }
+  if (uWBUser) c *= uWBGain;
   // SPP's Monochrome mixes the toned layers (render.go applyAt): each layer
   // is gained and floored, then the mixer's weights are applied.
   if (uMonoLayers) c = vec3(max(0., dot(uMonoW, uMonoA * mul(uMonoG, texelFetch(uLayerTex, q, 0).rgb) + uMonoF)));
@@ -370,13 +378,38 @@ void main(){
              dec(clamp(enc(c.g) + uMonoTone.g, 0., 1.)),
              dec(clamp(enc(c.b) + uMonoTone.b, 0., 1.)));
   }
-  // Density filters, after the grain, exactly as renderInto applies them.
+  if (uSplitOn){
+    vec3 ec = vec3(enc(c.r), enc(c.g), enc(c.b));
+    float sy = dot(LUMA, ec);
+    float ws = 0., wh = 0.;
+    if (uSplitSSat > 0. && sy < uSplitMid){
+      float t = 1. - sy / uSplitMid;
+      ws = t * t * uSplitSSat * 0.35 * min(1., sy * 6.);
+    }
+    if (uSplitHSat > 0. && sy > uSplitMid){
+      float t = (sy - uSplitMid) / (1. - uSplitMid);
+      wh = pow(t, 1.5) * uSplitHSat * 0.35 * min(1., (1. - sy) * 6.);
+    }
+    if (ws > 0. || wh > 0.){
+      ec = clamp(ec + ws * uSplitS + wh * uSplitH, 0., 1.);
+      c = vec3(dec(ec.r), dec(ec.g), dec(ec.b));
+    }
+  }
+  // Density filters & colour vignette, after the grain, exactly as renderInto applies them.
   if (uNDGain != 1.) c *= uNDGain;
   if (uGND == 1){
     float u = (0.5 - (float(q.y) + 0.5) / float(uH)) * uGNDCos + ((float(q.x) + 0.5) / float(uW) - 0.5) * uGNDSin;
     float t = clamp((u - uGNDCentre) / uGNDSoft + 0.5, 0., 1.);
     t = t * t * (3. - 2. * t);
     c *= exp2(-uGNDStops * t);
+  }
+  if (uVigAmt != 0.){
+    vec2 vp = vec2((float(q.x) + 0.5) / float(uW) - 0.5, (float(q.y) + 0.5) / float(uH) - 0.5);
+    float rn = length(vp) / 0.7071067811865476;
+    float inner = uVigMid * 0.7;
+    float vt = clamp((rn - inner) / max(0.05, 1. - inner), 0., 1.);
+    vt = vt * vt * (3. - 2. * vt);
+    c *= exp2(uVigAmt * 2. * vt);
   }
   // uint8(enc(v)*255 + 0.5)
   o = vec4(floor(vec3(enc(c.r), enc(c.g), enc(c.b)) * 255. + 0.5), 255.);
@@ -477,26 +510,45 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
   int pos = uDir.x != 0 ? q.x : q.y;
   int lim = uDir.x != 0 ? uW : uH;
   int lo = max(0, pos - uR), hi = min(lim - 1, pos + uR);
-  float s = 0.;
+  vec2 s = vec2(0.);
   for (int k = lo; k <= hi; k++){
     ivec2 p = uDir.x != 0 ? ivec2(k, q.y) : ivec2(q.x, k);
     vec3 c = texelFetch(uSrc, p, 0).rgb;
-    s += uInit ? (c.r + 0.3 * c.g) : c.r;
+    if (uInit){
+      float hl = max(0., dot(vec3(0.2126, 0.7152, 0.0722), c) - 0.65);
+      s += vec2(c.r + 0.3 * c.g, hl);
+    } else {
+      s += c.rg;
+    }
   }
-  o = vec4(s / float(hi - lo + 1), 0., 0., 1.); }`;
+  o = vec4(s / float(hi - lo + 1), 0., 1.); }`;
   function compile(fs){
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
     const p = gl.createProgram();
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    const vs = sh(gl.VERTEX_SHADER, VS), fsh = sh(gl.FRAGMENT_SHADER, fs);
+    gl.attachShader(p, vs); gl.attachShader(p, fsh);
     gl.bindAttribLocation(p, 0, "p"); gl.linkProgram(p);
+    gl.deleteShader(vs); gl.deleteShader(fsh);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
     for (let i = 0; i < n; i++){ const name = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, ""); u[name] = gl.getUniformLocation(p, name); }
     return {p, u};
   }
-  function init(cv){
+  let ctxBound = false;
+  function init(cv, onLost, onRestored){
     canvas = cv;
+    if (!ctxBound){
+      ctxBound = true;
+      cv.addEventListener("webglcontextlost", e => {
+        e.preventDefault();
+        gl = null; base = null; luts = null; film = null; filmLen = 0; halo = null; fbs = []; cfCache.clear();
+        if (onLost) onLost();
+      });
+      cv.addEventListener("webglcontextrestored", () => {
+        if (onRestored) onRestored();
+      });
+    }
     gl = cv.getContext("webgl2", {antialias: false, depth: false, premultipliedAlpha: false, preserveDrawingBuffer: true});
     if (!gl) return false;
     if (!gl.getExtension("EXT_color_buffer_float")) return false;
@@ -519,6 +571,7 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
   async function loadBase(query, key, want){
     if (base && base.key === key && (want === undefined || base.src === want)) return base;
     const resp = await fetch("/api/gpu/base?" + query), src = resp.headers.get("X-Base-Source") || "";
+    if (!resp.ok) throw new Error("base " + resp.status);
     const buf = await resp.arrayBuffer();
     const dv = new DataView(buf), hl = dv.getUint32(0, true);
     const hdr = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
@@ -536,13 +589,20 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
     if (halo){ gl.deleteTexture(halo.tex); gl.deleteFramebuffer(halo.fb); halo = null; }
     fbs = [0, 1, 2].map(() => { const t = tex(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
       const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return {tex: t, fb}; });
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("FBO incomplete");
+      return {tex: t, fb}; });
     canvas.width = w; canvas.height = h;
     return base;
   }
   function uploadLuts(r){
-    const rows = 17, W = N + 1, d = new Float32Array(rows * W);
-    const put = (row, a, from = 0) => { if (a) d.set(a.slice(from, from + W), row * W); };
+    const rows = 17, W = N + 1, d = lutBuf;
+    d.fill(0);
+    const put = (row, a, from = 0) => {
+      if (!a) return;
+      const dst = row * W, end = Math.min(W, a.length - from);
+      for (let i = 0; i < end; i++) d[dst + i] = a[from + i];
+    };
     put(0, r.pre, 0); put(1, r.pre, W); put(2, r.post, 0); put(3, r.post, W);
     if (r.fillABCK) for (let k = 0; k < 4; k++) put(4 + k, r.fillABCK, k * W);
     if (r.fillLocal) put(8, r.fillLocal, 64);
@@ -550,10 +610,25 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
       if (!c) continue;
       if (c.tone) put(row + 3, c.tone); else for (let k = 0; k < 3; k++) put(row + k, c.curves, k * W);
     }
-    if (luts) gl.deleteTexture(luts);
-    luts = tex(W, rows, gl.R32F, gl.RED, gl.FLOAT, d);
-    if (film) { gl.deleteTexture(film); film = null; }
-    if (r.filmTone) film = tex(r.filmTone.length, 1, gl.R32F, gl.RED, gl.FLOAT, new Float32Array(r.filmTone));
+    if (!luts){
+      luts = tex(W, rows, gl.R32F, gl.RED, gl.FLOAT, d);
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, luts);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, rows, gl.RED, gl.FLOAT, d);
+    }
+    if (r.filmTone){
+      const fn = r.filmTone.length, fd = new Float32Array(r.filmTone);
+      if (!film || filmLen !== fn){
+        if (film) gl.deleteTexture(film);
+        film = tex(fn, 1, gl.R32F, gl.RED, gl.FLOAT, fd);
+        filmLen = fn;
+      } else {
+        gl.bindTexture(gl.TEXTURE_2D, film);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, fn, 1, gl.RED, gl.FLOAT, fd);
+      }
+    }
   }
   const rows3 = m => m ? [m.slice(0, 3), m.slice(3, 6), m.slice(6, 9)].flat() : [1, 0, 0, 0, 1, 0, 0, 0, 1];
   const K7 = (() => { const k = []; let s = 0; for (let i = -3; i <= 3; i++){ k.push(Math.exp(-i * i / 2)); s += Math.exp(-i * i / 2); } return k.map(v => v / s); })();
@@ -625,11 +700,22 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
   function draw(r){
     if (!base) return false;
     uploadLuts(r);
-    const haloTex = (r.haloK > 0 && r.haloRadius > 0) ? ensureHalo(r.haloRadius) : null;
+    const haloTex = ((r.haloK > 0 || r.bloomK > 0) && r.haloRadius > 0) ? ensureHalo(r.haloRadius) : null;
     const P = progs.pix, u = P.u; gl.useProgram(P.p);
     bind(P, "uRGB", 0, base.rgb); bind(P, "uAux", 1, base.aux); bind(P, "uLut", 2, luts); bind(P, "uFilm", 3, film || luts);
     bind(P, "uHalo", 7, haloTex || luts);
-    gl.uniform1f(u.uHaloK, haloTex ? r.haloK : 0);
+    gl.uniform1f(u.uHaloK, haloTex ? (r.haloK || 0) : 0);
+    gl.uniform1f(u.uBloomK, haloTex ? (r.bloomK || 0) : 0);
+    gl.uniform1i(u.uWBUser, r.wbGain ? 1 : 0);
+    gl.uniform3fv(u.uWBGain, r.wbGain || [1, 1, 1]);
+    gl.uniform1i(u.uSplitOn, r.split ? 1 : 0);
+    gl.uniform3fv(u.uSplitS, r.split ? r.split.sRGB : [0, 0, 0]);
+    gl.uniform3fv(u.uSplitH, r.split ? r.split.hRGB : [0, 0, 0]);
+    gl.uniform1f(u.uSplitSSat, r.split ? r.split.sSat : 0);
+    gl.uniform1f(u.uSplitHSat, r.split ? r.split.hSat : 0);
+    gl.uniform1f(u.uSplitMid, r.split ? r.split.mid : 0.5);
+    gl.uniform1f(u.uVigAmt, r.vigAmt || 0);
+    gl.uniform1f(u.uVigMid, r.vigMid || 0.5);
     gl.uniform1i(u.uW, base.w); gl.uniform1i(u.uH, base.h);
     gl.uniform1i(u.uUndo, r.undo ? 1 : 0); gl.uniform1i(u.uUndoGamma, r.undoGamma ? 1 : 0);
     gl.uniform3fv(u.uUndoM, rows3(r.undo));
@@ -645,8 +731,11 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
     }
     gl.uniform3fv(u.uTint, r.tint); gl.uniform1f(u.uSatMeasure, r.satMeasure);
     gl.uniform1i(u.uFillABCK, r.fillABCK ? 1 : 0); gl.uniform1i(u.uFillLocal, r.fillLocal ? 1 : 0);
-    gl.uniform1fv(u.uLocal, r.fillLocal ? r.fillLocal.slice(0, 64) : new Float32Array(64));
-    const goct = new Float32Array(18);
+    localBuf.fill(0);
+    if (r.fillLocal) for (let i = 0; i < 64 && i < r.fillLocal.length; i++) localBuf[i] = r.fillLocal[i];
+    gl.uniform1fv(u.uLocal, localBuf);
+    goctBuf.fill(0);
+    const goct = goctBuf;
     (r.grainOct || []).slice(0, 9).forEach((o, i) => { goct[i * 2] = o.cell; goct[i * 2 + 1] = o.amp; });
     // Both the first pass (1:1 and unsharpened) and the output pass (the
     // deferred reduced-view grain) read the same grain recipe.

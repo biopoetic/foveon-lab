@@ -162,7 +162,7 @@ task-60's white-balance bug lived.
 | SPP sharpening | The source is a camera JPEG (`!b.Raw`) | `render/render.go:655,689` |
 | The impulse clean | ISO < 800 or a sensor other than DPM/Quattro | `render/render.go:667,698` |
 | The deferred-grain path | The view is 1:1 or not sharpened (`!film.reduced` / `!sharp`) | `render/render.go:729-731,664` |
-| GPU halation | Not implemented on the GPU; the recipe sends the render to the CPU | `render/gpu.go:268-270`; `web/index.html:2509` |
+| GPU colour blotches (`ChromaSmooth`) | Not implemented on the GPU; the recipe sets `CPU = "colour blotches"` and the page falls back to the server | `render/gpu.go`; `web/editor.js` |
 | The colour-film model | `Compensation.CC` is nil (no camera matrix) | `render/render.go:911-919`; the DNG/GenericFilm case uses an sRGB identity instead (`920-932`) |
 | The `rawwb:` source | `mode != "raw"` — a film or IR source already chose its mode | `main.go:936-938` |
 

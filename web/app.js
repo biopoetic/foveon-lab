@@ -299,6 +299,7 @@ function aiShow(){
   $("#aiChange").onclick = () => aiSetup(true);
   if ($("#aiRemove")) $("#aiRemove").onclick = aiRemove;
   $("#aiStart").disabled = !s.enabled;
+  if ($("#aiRate")) $("#aiRate").disabled = !s.enabled;
 }
 
 function aiSetup(on){
@@ -429,7 +430,7 @@ function startAgent(){
 // aiCritique asks the AI to rate the photo as edited and say what to improve.
 // It sends the finished render, not a contact sheet of presets.
 async function aiCritique(){
-  if (!S.photo) return;
+  if (!S.photo || !AI.status?.enabled) return;
   $("#aiPanel").classList.add("on");
   const box = aiLog("Looking at the photo…", "status");
   try {
@@ -567,6 +568,17 @@ function bind(){
   $("#reset").onclick = () => { S.params = {...S.base}; syncSliders(); renderBig(); };
   $("#undoBtn").onclick = () => { undoStep(); $("#undoBtn").blur(); };
   $("#redoBtn").onclick = () => { redoStep(); $("#redoBtn").blur(); };
+  $("#copyLook").onclick = () => { copyLook(); $("#copyLook").blur(); };
+  $("#pasteLook").onclick = () => { pasteLook(); $("#pasteLook").blur(); };
+  $("#wbPick").onclick = () => { toggleWBPick(); $("#wbPick").blur(); };
+  $("#bgBtn").onclick = () => { cycleBackdrop(); $("#bgBtn").blur(); };
+  $("#snapAdd").onclick = addSnapshot;
+  $("#snapName").onkeydown = e => { if (e.key === "Enter"){ e.preventDefault(); addSnapshot(); } };
+  document.querySelectorAll(".scopeTab").forEach(b => {
+    b.classList.toggle("on", b.dataset.scope === VIEW.scope);
+    b.onclick = () => { setScope(b.dataset.scope); b.blur(); };
+  });
+  applyBackdrop();
   paintUndo();
   $("#save").onclick = savePreset;
   $("#lookExport").onclick = lookExport;
@@ -576,18 +588,23 @@ function bind(){
   $("#selAll").onclick = selectAllPhotos;
   $("#selFav").onclick = selectFavoritePhotos;
   $("#selClear").onclick = () => { if (S.photo){ S.sel = new Set([S.photo.id]); S.selAnchor = S.photo.id; paintSelection(); } };
+  $("#photoSearch").oninput = applyCullFilters;
+  $("#photoSort").onchange = () => { store.set("photoSort", $("#photoSort").value); renderPhotoList(); };
+  $("#photoSort").value = store.get("photoSort", "folder");
   $("#tabLooks").onclick = () => { S.filmTab = false; drawGrid(); };
   $("#tabFilm").onclick = () => { S.filmTab = true; drawGrid(); };
   $("#welcomePick").onclick = chooseFirstFolder;
   $("#welcomeCard").onclick = importFromCard;
   $("#export").onclick = () => exportImage("jpeg");
+  $("#exportPng").onclick = () => exportImage("png");
   $("#exportTiff").onclick = () => exportImage("tiff");
+  $("#xmpBtn").onclick = writeXMPSidecars;
   $("#exportDng").onclick = () => exportImage("rawdng");
   $("#exportDngR").onclick = () => exportImage("dng");
   $("#exportTop").onclick = exportOpen;
   $("#finishWeb").onclick = () => { finishClose(); publishOpen(); };
   $("#bWeb").onclick = () => { batchClose(); publishOpen(); };
-  $("#pubGo").onclick = publishStart;
+  $("#pubGo").onclick = () => { if (PUB.done){ publishClose(); return; } publishStart(); };
   $("#pubClose").onclick = publishClose;
   publishCropInit();
   $("#finishClose").onclick = finishClose;
@@ -601,7 +618,7 @@ function bind(){
     if (path){ $("#finishDestPath").value = path; store.set("exportFolder", path); $("#finishDest").value = "chosen"; $("#finishDestRow").style.display = "flex"; }
   };
   // Clicking the dark backdrop of a small dialog closes it, like Cancel.
-  for (const [id, close] of [["#finishDlg", finishClose], ["#batch", batchClose], ["#cardDlg", cardClose], ["#settingsDlg", () => $("#settingsDlg").classList.remove("on")]])
+  for (const [id, close] of [["#finishDlg", finishClose], ["#batch", batchClose], ["#publishDlg", publishClose], ["#cardDlg", cardClose], ["#settingsDlg", () => $("#settingsDlg").classList.remove("on")]])
     $(id).addEventListener("click", e => { if (e.target.id === id.slice(1)) close(); });
   cropInit();
   try { const v = localStorage.getItem("fl.nr"); if (v !== null) $("#nr").value = v; } catch {}
@@ -622,6 +639,8 @@ function bind(){
   $("#lutBtn").onclick = () => {
     const p = current(), u = new URLSearchParams();
     if (p && !dirty()) u.set("preset", p.id); else u.set("p", JSON.stringify(S.params));
+    const sz = $("#lutSize")?.value;
+    if (sz && sz !== "33") u.set("size", sz);
     const a = document.createElement("a"); a.href = "/api/lut?" + u; a.download = ""; document.body.appendChild(a); a.click(); a.remove();
   };
   $("#bStart").onclick = () => { if (BATCH.done){ batchClose(); return; } batchStart(); };
@@ -675,19 +694,38 @@ function bind(){
   };
   $("#splitBtn").onclick = () => { VIEW.split = !VIEW.split; setView(); $("#splitBtn").blur(); };
   $("#clipBtn").onclick = () => { VIEW.clip = !VIEW.clip; setView(); $("#clipBtn").blur(); };
-  $("#stage").addEventListener("mousemove", e => {
-    if (!VIEW.split) return;
-    const r = $("#big").getBoundingClientRect();
+  let splitDrag = false;
+  const setSplitFromEvent = e => {
+    const r = shown().getBoundingClientRect();
+    if (!r.width) return;
     VIEW.splitX = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
     layoutSplit();
+  };
+  $("#splitLine").addEventListener("mousedown", e => {
+    if (!VIEW.split) return;
+    e.preventDefault(); e.stopPropagation();
+    splitDrag = true;
   });
+  $("#stage").addEventListener("mousedown", e => {
+    if (WB_PICK && e.button === 0){ e.preventDefault(); e.stopPropagation(); pickWBAt(e); return; }
+    if (VIEW.split && !ZOOM.on && !CROP.on && e.button === 0 && !e.target.closest("#cropBar")){
+      splitDrag = true;
+      setSplitFromEvent(e);
+    }
+  });
+  window.addEventListener("mousemove", e => {
+    if (splitDrag){ setSplitFromEvent(e); return; }
+  });
+  window.addEventListener("mouseup", () => { splitDrag = false; });
+  $("#stage").addEventListener("mousemove", e => { if (!splitDrag) updateCursorRGB(e); });
+  $("#stage").addEventListener("mouseleave", () => { const el = $("#cursorRGB"); if (el) el.textContent = ""; });
   window.addEventListener("resize", () => { layoutSplit(); fitOver($("#clipCv")); });
   let origDown = false;
   document.addEventListener("keydown", e => {
     // Esc closes the small dialogs, whatever control inside them has focus.
     if (e.key === "Escape"){
-      for (const [id, close] of [["#finishDlg", finishClose], ["#batch", batchClose], ["#cardDlg", cardClose]])
-        if ($(id).classList.contains("on")){ e.preventDefault(); close(); return; }
+      for (const [id, close] of [["#finishDlg", finishClose], ["#batch", batchClose], ["#publishDlg", publishClose], ["#cardDlg", cardClose], ["#aiPanel", () => $("#aiPanel").classList.remove("on")], ["#whatsNew", () => $("#whatsNew").classList.remove("on")]])
+        if ($(id)?.classList.contains("on")){ e.preventDefault(); close(); return; }
     }
     if ($("#foldersDlg").classList.contains("on") && e.key === "Escape"){ e.preventDefault(); $("#foldersDlg").classList.remove("on"); return; }
     if ($("#settingsDlg").classList.contains("on") && e.key === "Escape"){ e.preventDefault(); $("#settingsDlg").classList.remove("on"); return; }
@@ -713,6 +751,12 @@ function bind(){
       e.preventDefault();
       if (e.shiftKey) redoStep(); else undoStep();
       return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === "c" || e.key === "C")){
+      e.preventDefault(); copyLook(); return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === "v" || e.key === "V")){
+      e.preventDefault(); pasteLook(); return;
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "y" || e.key === "Y")){
       e.preventDefault(); redoStep(); return;
@@ -744,11 +788,13 @@ function bind(){
     else if (!inDetail) return;
     else if (e.key === "Escape") closeDetail();
     else if ((e.key === "o" || e.key === "O") && !origDown){ origDown = true; renderBig(true); }
+    else if (e.key === "\\" && !e.ctrlKey && !e.metaKey){ VIEW.origToggle = !VIEW.origToggle; $("#orig").classList.toggle("on", VIEW.origToggle); renderBig(VIEW.origToggle); }
     else if ((e.key === "s" || e.key === "S") && inDetail && !e.ctrlKey && !e.metaKey){ VIEW.split = !VIEW.split; setView(); }
     else if ((e.key === "c" || e.key === "C") && inDetail && !e.ctrlKey && !e.metaKey){ VIEW.clip = !VIEW.clip; setView(); }
     else if ((e.key === "r" || e.key === "R") && inDetail && !e.ctrlKey && !e.metaKey){ e.preventDefault(); cropOpen(); }
   });
   document.addEventListener("keyup", e => { if ((e.key === "o" || e.key === "O") && origDown){ origDown = false; renderBig(); } });
+  window.addEventListener("blur", () => { if (origDown){ origDown = false; renderBig(); } });
   // Leaving the page while in the cull must not leave the server in cull mode:
   // the next page load would otherwise show JPEGs only and never develop raw.
   window.addEventListener("pagehide", () => {
@@ -761,6 +807,7 @@ function bind(){
   bind();
   zoomInit();
   await Promise.all([loadPhotos(), loadPresets(false), aiInit(), sppInit(), capsInit(), allImagesInit(), accInit(), cardDetect(), demoInit()]);
+  loadEdits();
   $("#favOnly").checked = !!store.get("favOnly", false);
   $("#favOnly").onchange = e => { store.set("favOnly", e.target.checked); applyFavFilter(); };
   applyFavFilter();

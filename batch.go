@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,9 +21,13 @@ func (s *server) handleLUT(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, err)
 		return
 	}
+	size := 33
+	if sz, err := strconv.Atoi(r.URL.Query().Get("size")); err == nil && (sz == 17 || sz == 33 || sz == 65) {
+		size = sz
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+safeName(label)+`.cube"`)
-	render.WriteCube(w, label, p, 33)
+	render.WriteCube(w, label, p, size)
 }
 
 // handleExportBatch exports several photos with one preset (or one preset

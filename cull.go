@@ -54,8 +54,8 @@ func readCullSidecar(dir string) cullSidecar {
 		return sc
 	}
 	if err := json.Unmarshal(b, &sc); err != nil {
-		// A damaged sidecar only means the ratings are not known; the photos
-		// are still there and the next decision rewrites the file.
+		// Keep the damaged file aside before a later decision rewrites it.
+		backupCorruptJSON("cull sidecar", cullSidecarPath(dir), b, 0o644)
 		return cullSidecar{Version: 1, Photos: map[string]cullDecision{}}
 	}
 	if sc.Photos == nil {

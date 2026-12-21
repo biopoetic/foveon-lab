@@ -43,6 +43,8 @@ func col(r, g, b [3]float64) [9]float64 {
 var ColourSpaces = []ColourSpace{
 	{ID: "srgb", Name: "sRGB IEC61966-2.1", white: d65White,
 		m: col([3]float64{0.436066, 0.222488, 0.013916}, [3]float64{0.385147, 0.716873, 0.097076}, [3]float64{0.143066, 0.060608, 0.714096})},
+	{ID: "p3", Name: "Display P3", white: d65White,
+		m: col([3]float64{0.515121, 0.241196, -0.001053}, [3]float64{0.291977, 0.692245, 0.041885}, [3]float64{0.157104, 0.066559, 0.784073})},
 	{ID: "apple", Name: "Apple RGB compatible", white: d65White, gamma: 461.0 / 256,
 		m: col([3]float64{0.47554, 0.255157, 0.018448}, [3]float64{0.339722, 0.672592, 0.113327}, [3]float64{0.148956, 0.07225, 0.693115})},
 	{ID: "adobe", Name: "Adobe RGB (1998) compatible", white: d65White, gamma: 563.0 / 256,

@@ -309,7 +309,7 @@ little clipping). This is black-box measurement of SPP's output; nothing is deco
 | `spp/` | hand-off to an installed Sigma Photo Pro 6 (preset list + current setting) |
 | `tools/showcase/` | before / Max Detail / SPP crops on the same pixels, with measured EV (`zz-out` only) |
 | `tools/sppgap/` | regenerates the per-body SPP gap table from a `spp-check` JSON |
-| `web/index.html` | the UI (embedded into the binary) |
+| `web/` | the UI and WebGL2 preview (`index.html`, `styles.css`, `app.js`, `library.js`, `editor.js`, `export.js`, `gpu.js`, embedded into the binary) |
 
 ```
 go test ./...

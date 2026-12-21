@@ -242,9 +242,15 @@ func (s *server) queueRaw(ph *Photo, urgent bool) {
 	}
 	if urgent {
 		rawFullQueued[ph.ID] = true
-		go func() { s.rawQueue <- ph }()
+		select {
+		case s.rawQueue <- ph:
+		default:
+		}
 	} else {
-		go func() { s.rawQueueLow <- ph }()
+		select {
+		case s.rawQueueLow <- ph:
+		default:
+		}
 	}
 }
 
@@ -886,6 +892,7 @@ func (s *server) handleCullMode(w http.ResponseWriter, r *http.Request) {
 		s.cullActive.Store(req.On)
 		if req.On {
 			s.drainRawQueues()
+			s.notifyRenderWaiters()
 		}
 	}
 	writeJSON(w, map[string]any{"on": s.cullActive.Load(), "decodes": rawDecodeCount.Load()})

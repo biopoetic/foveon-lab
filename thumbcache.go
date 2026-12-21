@@ -12,12 +12,20 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	thumbCacheVersion = "2"
-	thumbCacheKeep    = 4000
+	thumbCacheVersion   = "2"
+	thumbCacheKeep      = 4000
+	thumbCacheTrimEvery = 200
+)
+
+var (
+	thumbWrites atomic.Int64
+	thumbTrimMu sync.Mutex
 )
 
 func thumbCachePath(ph *Photo) (string, error) {
@@ -70,11 +78,17 @@ func saveThumbCache(ph *Photo, b []byte) {
 		os.Remove(name)
 		return
 	}
-	trimThumbCache(dir)
+	if thumbWrites.Add(1)%thumbCacheTrimEvery == 0 {
+		trimThumbCache(dir)
+	}
 }
 
 // trimThumbCache keeps the cache bounded; thumbnails are ~15 KB each.
 func trimThumbCache(dir string) {
+	if !thumbTrimMu.TryLock() {
+		return
+	}
+	defer thumbTrimMu.Unlock()
 	ents, err := os.ReadDir(dir)
 	if err != nil || len(ents) <= thumbCacheKeep {
 		return

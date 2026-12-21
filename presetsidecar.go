@@ -37,9 +37,13 @@ func flSidecarPath(dir string) string { return filepath.Join(dir, flSidecarFile)
 
 func readFLSidecar(dir string) flSidecar {
 	var sc flSidecar
-	b, err := os.ReadFile(flSidecarPath(dir))
+	p := flSidecarPath(dir)
+	b, err := os.ReadFile(p)
 	if err == nil {
-		_ = json.Unmarshal(b, &sc) // a damaged sidecar only loses the FL fields
+		if json.Unmarshal(b, &sc) != nil {
+			backupCorruptJSON("preset sidecar", p, b, 0o644)
+			return flSidecar{}
+		}
 	}
 	return sc
 }
@@ -67,6 +71,10 @@ func (e flSidecarEntry) apply(p *preset.Params) {
 	p.MonoShadeRadius, p.MonoShadeAmount = e.Params.MonoShadeRadius, e.Params.MonoShadeAmount
 	p.MonoGrainSize, p.MonoGrainRough = e.Params.MonoGrainSize, e.Params.MonoGrainRough
 	p.Grain, p.GrainSet, p.FilmWidth, p.Halation = e.Params.Grain, e.Params.GrainSet, e.Params.FilmWidth, e.Params.Halation
+	p.WBTemp, p.WBTint, p.Bloom = e.Params.WBTemp, e.Params.WBTint, e.Params.Bloom
+	p.SplitShadowHue, p.SplitShadowSat = e.Params.SplitShadowHue, e.Params.SplitShadowSat
+	p.SplitHighHue, p.SplitHighSat, p.SplitBalance = e.Params.SplitHighHue, e.Params.SplitHighSat, e.Params.SplitBalance
+	p.VignetteAmount, p.VignetteMid = e.Params.VignetteAmount, e.Params.VignetteMid
 }
 
 // flMerge is the preset.Source hook: a preset whose XML was written together
@@ -103,5 +111,5 @@ func saveFLParams(dir, file, name string, p preset.Params) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(flSidecarPath(dir), append(b, '\n'), 0o644)
+	return writeFileAtomic(flSidecarPath(dir), append(b, '\n'), 0o644)
 }

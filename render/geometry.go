@@ -47,8 +47,61 @@ func (g Geometry) Clamp(w, h int) Geometry {
 	return g
 }
 
-// ApplyGeometry straightens and crops l (bilinear sampling); the result
-// keeps l's Scale so sharpening still matches the view size.
+// catmullRomWeights returns the 4-tap Catmull-Rom cubic weights for t in [0,1].
+func catmullRomWeights(t float32) [4]float32 {
+	t2 := t * t
+	t3 := t2 * t
+	return [4]float32{
+		-0.5*t + t2 - 0.5*t3,
+		1.0 - 2.5*t2 + 1.5*t3,
+		0.5*t + 2.0*t2 - 1.5*t3,
+		-0.5*t2 + 0.5*t3,
+	}
+}
+
+func sampleBicubic(pix []float32, w, h int, sx, sy float64, dst []float32) {
+	ix, iy := int(math.Floor(sx)), int(math.Floor(sy))
+	wx := catmullRomWeights(float32(sx - float64(ix)))
+	wy := catmullRomWeights(float32(sy - float64(iy)))
+	var xs, ys [4]int
+	for i := 0; i < 4; i++ {
+		x := ix - 1 + i
+		if x < 0 {
+			x = 0
+		} else if x >= w {
+			x = w - 1
+		}
+		xs[i] = x * 3
+		y := iy - 1 + i
+		if y < 0 {
+			y = 0
+		} else if y >= h {
+			y = h - 1
+		}
+		ys[i] = y * w * 3
+	}
+	var r, g, b float32
+	for j := 0; j < 4; j++ {
+		ry := ys[j]
+		wyj := wy[j]
+		var rr, gg, bb float32
+		for i := 0; i < 4; i++ {
+			o := ry + xs[i]
+			wxi := wx[i]
+			rr += pix[o] * wxi
+			gg += pix[o+1] * wxi
+			bb += pix[o+2] * wxi
+		}
+		r += rr * wyj
+		g += gg * wyj
+		b += bb * wyj
+	}
+	dst[0], dst[1], dst[2] = r, g, b
+}
+
+// ApplyGeometry straightens and crops l (Catmull-Rom bicubic sampling on
+// rotation, exact fast copy on axis-aligned crops); the result keeps l's Scale
+// so sharpening still matches the view size.
 func ApplyGeometry(l *Linear, g Geometry) *Linear {
 	if g.IsZero() {
 		return l
@@ -77,6 +130,7 @@ func ApplyGeometry(l *Linear, g Geometry) *Linear {
 	c, s := math.Cos(t), math.Sin(t)
 	cx, cy := W/2, H/2
 	x0, y0 := g.X*W, g.Y*H
+	useBicubic := math.Abs(g.Angle) > 1e-6
 	parallelRows(oh, func(r0, r1 int) {
 		for v := r0; v < r1; v++ {
 			for u := 0; u < ow; u++ {
@@ -86,10 +140,17 @@ func ApplyGeometry(l *Linear, g Geometry) *Linear {
 				sy := s*px + c*py + cy - 0.5
 				sx = math.Max(0, math.Min(W-1, sx))
 				sy = math.Max(0, math.Min(H-1, sy))
+				o := (v*ow + u) * 3
+				if useBicubic {
+					sampleBicubic(l.Pix, l.W, l.H, sx, sy, out.Pix[o:o+3])
+					if out.MonoLayers != nil {
+						sampleBicubic(l.MonoLayers, l.W, l.H, sx, sy, out.MonoLayers[o:o+3])
+					}
+					continue
+				}
 				ix, iy := int(sx), int(sy)
 				ix1, iy1 := min(ix+1, l.W-1), min(iy+1, l.H-1)
 				fx, fy := float32(sx-float64(ix)), float32(sy-float64(iy))
-				o := (v*ow + u) * 3
 				for k := 0; k < 3; k++ {
 					a := l.Pix[(iy*l.W+ix)*3+k]
 					b := l.Pix[(iy*l.W+ix1)*3+k]

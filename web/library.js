@@ -12,6 +12,8 @@ const SLIDERS = [
   ["highlight","Highlight",-2,2,.01,"tone"],
   ["fillLight","X3 Fill Light",-2,2,.01,"tone"],
   ["saturation","Saturation",-2,2,.01,"colour"],
+  ["wbTemp","Temperature (cool ↔ warm)",-1,1,.01,"colour"],
+  ["wbTint","Tint (green ↔ magenta)",-1,1,.01,"colour"],
   ["sharpness","Sharpness",-2,2,.01,"detail"],
   ["sppDetail","Detail (Sigma's own sharpening)",-1,1,.01,"detail"],
   ["chromaSmooth","Colour blotches (smooth)",0,1,.01,"detail"],
@@ -22,6 +24,15 @@ const SLIDERS = [
   ["layerMiddle","Middle layer (green)",-6,2,.05,"layer"],
   ["layerTop","Top layer (blue)",-6,2,.05,"layer"],
   ["grain","Film grain (RMS-equivalent on the print)",0,80,.5,"film"],
+  ["halation","Halation (red-layer glow)",0,1,.01,"film"],
+  ["bloom","Optical bloom (highlight glow)",0,1,.01,"film"],
+  ["splitShadowHue","Shadow tint hue (°)",0,360,1,"grading"],
+  ["splitShadowSat","Shadow tint strength",0,1,.01,"grading"],
+  ["splitHighHue","Highlight tint hue (°)",0,360,1,"grading"],
+  ["splitHighSat","Highlight tint strength",0,1,.01,"grading"],
+  ["splitBalance","Split balance (shadow ↔ high)",-1,1,.01,"grading"],
+  ["vignetteAmount","Colour vignette (dark ↔ bright)",-1,1,.01,"grading"],
+  ["vignetteMid","Vignette midpoint",0.05,0.95,.01,"grading"],
 ];
 // Film grain is a film's published (or estimated) RMS granularity, with a
 // size distribution set by the film's speed; the slider scales that film's
@@ -33,7 +44,7 @@ const LAYER_MIX = { top: [-6,-6,0] };
 // The colour filters on the lens (Film & Darkroom); the IR looks and layer
 // mixes stay in the Layer group. Both set params.filter (one filter).
 const COLOUR_FILTERS = new Set(["yellow","deepyellow","orange","red","deepred","yellowgreen","green","blue","warm","cool"]);
-const NEUTRAL = {exposure:0,contrast:0,blackness:0,highlight:0,saturation:0,sharpness:0,sppDetail:0,chromaSmooth:0,fillLight:0,r:1,g:1,b:1,whiteBalance:0,colorTemp:0,colorMode:4,maxDetail:false,mono:false,monoMixSet:false,monoR:0,monoG:0,monoB:1,monoTone:"",monoShadeRadius:0.5,monoShadeAmount:0,monoGrainSize:0,monoGrainRough:0.5,layerBottom:0,layerMiddle:0,layerTop:0,filter:"",grain:0,grainSet:false,halation:0,filmWidth:0,film:"",developer:"",devTime:0,push:0,paper:"",grade:"",ccY:0,ccM:0,ccC:0,printExp:0,dirCouplers:0,nd:"",ndMetered:false,gnd:"",gndAngle:0,gndPos:0,gndSoft:0.5};
+const NEUTRAL = {exposure:0,contrast:0,blackness:0,highlight:0,saturation:0,sharpness:0,sppDetail:0,chromaSmooth:0,fillLight:0,r:1,g:1,b:1,wbTemp:0,wbTint:0,bloom:0,splitShadowHue:220,splitShadowSat:0,splitHighHue:40,splitHighSat:0,splitBalance:0,vignetteAmount:0,vignetteMid:0.5,whiteBalance:0,colorTemp:0,colorMode:4,maxDetail:false,mono:false,monoMixSet:false,monoR:0,monoG:0,monoB:1,monoTone:"",monoShadeRadius:0.5,monoShadeAmount:0,monoGrainSize:0,monoGrainRough:0.5,layerBottom:0,layerMiddle:0,layerTop:0,filter:"",grain:0,grainSet:false,halation:0,filmWidth:0,film:"",developer:"",devTime:0,push:0,paper:"",grade:"",ccY:0,ccM:0,ccC:0,printExp:0,dirCouplers:0,nd:"",ndMetered:false,gnd:"",gndAngle:0,gndPos:0,gndSoft:0.5};
 
 const S = {
   photos: [], presets: [], photo: null,
@@ -46,10 +57,18 @@ const S = {
 };
 
 function toast(html, ms=4000){
-  const t = $("#toast"); t.innerHTML = html; t.style.display = "block";
-  clearTimeout(toast.h); toast.h = setTimeout(()=> t.style.display="none", ms);
+  const box = $("#toast");
+  const item = document.createElement("div");
+  item.className = "toast-item";
+  item.innerHTML = html;
+  box.appendChild(item);
+  while (box.children.length > 4) box.firstElementChild.remove();
+  setTimeout(() => {
+    item.classList.add("fade");
+    setTimeout(() => item.remove(), 220);
+  }, ms);
 }
-const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // revealInFolder asks the server to show an exported file in the OS's file
 // browser. It is a POST because it has an effect outside the page.
 function revealInFolder(path){
@@ -76,6 +95,18 @@ async function loadPhotos(){
   S.photos = (await (await fetch("/api/photos")).json()) || [];
   const ids = new Set(S.photos.map(p => p.id));
   S.sel = new Set([...S.sel].filter(id => ids.has(id)));
+  renderPhotoList();
+}
+
+function sortedPhotos(){
+  const mode = $("#photoSort")?.value || "folder";
+  const arr = S.photos.slice();
+  if (mode === "name") arr.sort((a, b) => a.name.localeCompare(b.name));
+  else if (mode === "rating") arr.sort((a, b) => (b.rating || 0) - (a.rating || 0) || a.name.localeCompare(b.name));
+  return arr;
+}
+
+function renderPhotoList(){
   const box = $("#photoList"); box.innerHTML = "";
   const empty = !S.photos.length;
   document.body.classList.toggle("empty", empty);
@@ -85,34 +116,38 @@ async function loadPhotos(){
   $("#grid").style.display = empty ? "none" : "";
   $("#gridNote").style.display = empty ? "none" : "";
   if (empty){ box.innerHTML = '<div class="empty">No photos yet. Your photos will appear here after you choose a folder.</div>'; paintSelection(); return; }
-  // One collapsible group per folder; collapsed folders are remembered.
+  const mode = $("#photoSort")?.value || "folder";
+  const list = sortedPhotos();
+  // One collapsible group per folder (or one flat list when sorted by name/rating).
   const collapsed = new Set(store.get("collapsedFolders", []));
   const counts = {};
-  for (const p of S.photos) counts[p.folder] = (counts[p.folder] || 0) + 1;
+  for (const p of list){ const fk = mode === "folder" ? p.folder : "All photos"; counts[fk] = (counts[fk] || 0) + 1; }
   let folder = null, group = null;
-  for (const p of S.photos){
-    if (p.folder !== folder){
-      folder = p.folder;
+  for (const p of list){
+    const fk = mode === "folder" ? p.folder : "All photos";
+    if (fk !== folder){
+      folder = fk;
       const head = document.createElement("div");
       head.className = "folder";
       group = document.createElement("div");
-      group.className = "fgroup" + (collapsed.has(folder) ? " collapsed" : "");
+      group.className = "fgroup" + (mode === "folder" && collapsed.has(folder) ? " collapsed" : "");
       group.dataset.folder = folder;
       const paint = () => { head.innerHTML = `${group.classList.contains("collapsed") ? "▸" : "▾"} ${esc(head.dataset.folder)}<span class="n">(${counts[head.dataset.folder]})</span>`; };
       head.dataset.folder = folder;
       head.title = "Click to collapse or expand this folder";
-      head.onclick = ((g, paint) => () => { g.classList.toggle("collapsed"); setFolderCollapsed(g.dataset.folder, g.classList.contains("collapsed")); paint(); })(group, paint);
+      head.onclick = ((g, paint) => () => { g.classList.toggle("collapsed"); if (mode === "folder") setFolderCollapsed(g.dataset.folder, g.classList.contains("collapsed")); paint(); })(group, paint);
       paint();
       box.appendChild(head);
       box.appendChild(group);
     }
     const el = document.createElement("div");
-    el.className = "ph" + (p.reject ? " rej" : "");
+    el.className = "ph" + (p.reject ? " rej" : "") + (typeof hasSavedEdit === "function" && hasSavedEdit(p.id) ? " edited" : "");
     el.dataset.id = p.id;
     const sub = p.unsupported ? "cannot be shown" : [p.lowRes && "low-res preview", p.rawDecoded && "raw data", p.info.ISO && "ISO "+p.info.ISO, p.info.SH_DESC, p.info.AP_DESC && "f/"+p.info.AP_DESC].filter(Boolean).join(" · ");
-    el.innerHTML = `<img loading="lazy" src="/api/thumb?id=${p.id}" onerror="this.style.visibility='hidden'"><div>${esc(p.name)}<small>${esc(sub)}</small></div><span class="rate" title="Rating (1–5, X = rejected)">${p.reject ? "✕" : (p.rating ? "★"+p.rating : "")}</span><span class="star" title="Favorite (F) — five stars">${p.favorite ? "★" : "☆"}</span><span class="trash" title="Move to the Recycle Bin (Delete)">🗑</span>`;
+    el.innerHTML = `<img loading="lazy" src="/api/thumb?id=${p.id}" onerror="this.style.visibility='hidden'"><div>${esc(p.name)}<small>${esc(sub)}</small></div><i class="edot" title="Saved edit in FoveonLab_Edits.json"></i><span class="rate" title="Rating (1–5, X = rejected)">${p.reject ? "✕" : (p.rating ? "★"+p.rating : "")}</span><span class="star" title="Favorite (F) — five stars">${p.favorite ? "★" : "☆"}</span><span class="trash" title="Move to the Recycle Bin (Delete)">🗑</span>`;
     if (p.unsupported) el.title = p.unsupported;
     if (p.favorite) el.classList.add("fav");
+    if (S.photo && p.id === S.photo.id) el.classList.add("sel");
     el.querySelector(".star").onclick = ev => { ev.stopPropagation(); toggleFavorite(p.id); };
     el.querySelector(".trash").onclick = ev => { ev.stopPropagation(); deletePhoto(p.id); };
     if (p.unsupported) el.style.opacity = .55;
@@ -217,6 +252,11 @@ function passesCull(p){
   const rf = $("#ratingFilter")?.value || "any";
   if (rf === "unrated") return !p.rating;
   if (/^[1-5]$/.test(rf) && (p.rating || 0) < +rf) return false;
+  const q = ($("#photoSearch")?.value || "").trim().toLowerCase();
+  if (q){
+    const hay = `${p.name} ${p.folder} ${p.camera || ""} ${p.info?.CAMMODEL || ""}`.toLowerCase();
+    if (!q.split(/\s+/).every(w => hay.includes(w))) return false;
+  }
   return true;
 }
 function visiblePhotos(){ return S.photos.filter(passesCull); }
@@ -455,6 +495,8 @@ function selectPhoto(id){
   applySourceLimits(p);
   accWatch();
   prefetchNeighbours();
+  if (typeof VIEW !== "undefined"){ VIEW.origToggle = false; $("#orig")?.classList.remove("on"); }
+  if (typeof paintSnapshots === "function") paintSnapshots();
   loadGeo(p.id);
   // In the editor keep the SAME preset (by id, not list position — the list
   // can change with the camera) and any slider tweaks.
@@ -508,13 +550,13 @@ function cullOpen(){
   $("#cullToggle").classList.add("on");
   cullGo();
 }
-function cullClose(){
+function cullClose(skipSelect){
   CULL.on = false;
   fetch("/api/cullmode", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({on:false})}).catch(()=>{});
   $("#cullView").classList.remove("on");
   $("#gridView").style.display = "";
   $("#cullToggle").classList.remove("on");
-  if (S.photo) selectPhoto(S.photo.id); else drawGrid();
+  if (!skipSelect){ if (S.photo) selectPhoto(S.photo.id); else drawGrid(); }
 }
 function cullGo(keep){
   const list = cullList();
@@ -583,7 +625,7 @@ function cullInfoText(p){
 function cullDevelop(){
   if (!S.photo) return;
   const p = S.photo;
-  cullClose();
+  cullClose(true);
   openDetail(-1);
   toast(`Developing ${esc(p.name)} from its raw data. Press Z for 1:1 when it appears.`, 9000);
 }
@@ -601,7 +643,7 @@ function cullFit(img, rot){
   if (!img.naturalWidth || !st.clientWidth) return;
   const swap = rot === 90 || rot === 270;
   const bw = swap ? st.clientHeight : st.clientWidth, bh = swap ? st.clientWidth : st.clientHeight;
-  const s = Math.min(1, bw / img.naturalWidth, bh / img.naturalHeight);
+  const s = Math.min(img.naturalWidth < 900 ? 2.5 : 1, bw / img.naturalWidth, bh / img.naturalHeight);
   img.style.width = (img.naturalWidth * s) + "px";
   img.style.height = (img.naturalHeight * s) + "px";
   img.style.transform = rot === 180 ? "rotate(180deg)" : rot === 90 ? "rotate(90deg)" : rot === 270 ? "rotate(-90deg)" : "";

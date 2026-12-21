@@ -288,7 +288,7 @@ async function publishOpen(){
   $("#pubMsg").textContent = "";
   $("#pubGo").textContent = "Save";
   $("#pubGo").disabled = false;
-  PUB.busy = false; PUB.ctl = null; PUB.crop = null;
+  PUB.busy = false; PUB.done = false; PUB.ctl = null; PUB.crop = null;
   $("#publishDlg").classList.add("on");
   publishPreview();
 }
@@ -367,6 +367,7 @@ async function publishStart(){
     if ($("#pubReveal")) $("#pubReveal").onclick = () => revealInFolder(last);
     $("#pubProg div").style.width = "100%";
     $("#pubGo").textContent = "Done";
+    PUB.done = true;
   } else {
     $("#pubGo").textContent = "Save";
   }
@@ -376,6 +377,7 @@ function publishClose(){
   if (PUB.ctl){ PUB.ctl.abort(); PUB.ctl = null; }
   PUB.run++;
   PUB.busy = false;
+  PUB.done = false;
   $("#publishDlg").classList.remove("on");
 }
 
@@ -405,15 +407,15 @@ async function importFromCard(){
   const ready = CARD.settings?.library && CARD.cards.length === 1 && CARD.cards[0].new > 0;
   if (ready){
     CARD.root = CARD.cards[0].root;
-    openCardDialog();
+    await openCardDialog(true);
     cardStart();
     return;
   }
-  openCardDialog();
+  openCardDialog(true);
 }
 
-async function openCardDialog(){
-  await cardDetect();
+async function openCardDialog(skipDetect){
+  if (!skipDetect) await cardDetect();
   const s = CARD.settings || {};
   const darwin = s.platform === "darwin";
   $("#cardPhotosRow").style.display = darwin ? "" : "none";
@@ -530,7 +532,8 @@ function cardClose(){
 }
 
 // ---------- before/after, histogram, clipping ----------
-const VIEW = {split: store.get("split", false), clip: store.get("clip", false), splitX: 0.5, tag: ""};
+const VIEW = {split: store.get("split", false), clip: store.get("clip", false), splitX: 0.5, tag: "", scope: store.get("scope", "histo"), origToggle: false};
+let SCOPE_BUF = null;
 
 // Places an overlay exactly over the displayed photo (#big is centred in #stage).
 // shown is the element showing the photo: the GPU canvas or #big.
@@ -557,6 +560,8 @@ function setView(){
   $("#splitBtn").classList.toggle("on", VIEW.split);
   $("#clipBtn").classList.toggle("on", VIEW.clip);
   store.set("split", VIEW.split); store.set("clip", VIEW.clip);
+  if (typeof syncOrigImg === "function") syncOrigImg();
+  if (VIEW.clip && SCOPE_BUF) paintClipOverlay(SCOPE_BUF);
   layoutSplit(); fitOver($("#clipCv"));
   setTag();
 }
@@ -567,7 +572,19 @@ function setTag(){
   $("#stageTag").style.display = t ? "" : "none";
 }
 
-// Histogram + clipping, measured on the rendered image itself.
+function paintClipOverlay(buf){
+  const {w, h, px} = buf;
+  const clip = $("#clipCv"); clip.width = w; clip.height = h;
+  const ccx = clip.getContext("2d"), mask = ccx.createImageData(w, h), m = mask.data;
+  for (let i = 0; i < px.length; i += 4){
+    const r = px[i], g = px[i+1], bl = px[i+2];
+    if (r >= 254 || g >= 254 || bl >= 254){ m[i] = 255; m[i+1] = 30; m[i+2] = 30; m[i+3] = 200; }
+    else if (r <= 2 && g <= 2 && bl <= 2){ m[i] = 40; m[i+1] = 110; m[i+2] = 255; m[i+3] = 200; }
+  }
+  ccx.putImageData(mask, 0, 0);
+}
+
+// Scopes + clipping, measured on the rendered image itself.
 function afterBig(){
   const b = shown(), bw = b.naturalWidth ?? b.width, bh = b.naturalHeight ?? b.height;
   if (!bw) return;
@@ -577,37 +594,118 @@ function afterBig(){
   cx.drawImage(b, 0, 0, w, h);
   const px = cx.getImageData(0, 0, w, h).data;
   const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
-  const clip = $("#clipCv"); clip.width = w; clip.height = h;
-  const ccx = clip.getContext("2d"), mask = ccx.createImageData(w, h), m = mask.data;
   let hi = 0, lo = 0;
   for (let i = 0; i < px.length; i += 4){
     const r = px[i], g = px[i+1], bl = px[i+2];
     hist[0][r]++; hist[1][g]++; hist[2][bl]++; hist[3][Math.round(0.2126*r + 0.7152*g + 0.0722*bl)]++;
-    if (r >= 254 || g >= 254 || bl >= 254){ hi++; m[i] = 255; m[i+1] = 30; m[i+2] = 30; m[i+3] = 200; }
-    else if (r <= 2 && g <= 2 && bl <= 2){ lo++; m[i] = 40; m[i+1] = 110; m[i+2] = 255; m[i+3] = 200; }
+    if (r >= 254 || g >= 254 || bl >= 254) hi++;
+    else if (r <= 2 && g <= 2 && bl <= 2) lo++;
   }
-  ccx.putImageData(mask, 0, 0);
+  SCOPE_BUF = {w, h, px, hist};
+  if (VIEW.clip) paintClipOverlay(SCOPE_BUF);
   const n = px.length / 4;
-  drawHisto(hist);
+  drawScope();
   $("#clipInfo").textContent = `Clipped highlights ${(100*hi/n).toFixed(1)}% · crushed shadows ${(100*lo/n).toFixed(1)}%`;
   setView();
 }
 
-function drawHisto(hist){
-  const cv = $("#histo"), c = cv.getContext("2d");
-  c.clearRect(0, 0, cv.width, cv.height);
+function setScope(mode){
+  VIEW.scope = mode;
+  store.set("scope", mode);
+  document.querySelectorAll(".scopeTab").forEach(b => b.classList.toggle("on", b.dataset.scope === mode));
+  drawScope();
+}
+
+function drawScope(){
+  if (!SCOPE_BUF) return;
+  const cv = $("#histo"), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cw = Math.max(256, Math.round((cv.clientWidth || 256) * dpr));
+  const ch = Math.max(80, Math.round((cv.clientHeight || 80) * dpr));
+  if (cv.width !== cw || cv.height !== ch){ cv.width = cw; cv.height = ch; }
+  if (VIEW.scope === "wave") drawWaveform(cv, SCOPE_BUF, false);
+  else if (VIEW.scope === "parade") drawWaveform(cv, SCOPE_BUF, true);
+  else drawHisto(cv, SCOPE_BUF.hist);
+}
+
+function drawGraticule(c, cw, ch){
+  c.strokeStyle = "rgba(255,255,255,.08)";
+  c.lineWidth = 1;
+  c.beginPath();
+  for (const f of [0.25, 0.5, 0.75]){ const y = Math.round(ch * f) + 0.5; c.moveTo(0, y); c.lineTo(cw, y); }
+  c.stroke();
+}
+
+function drawHisto(cv, hist){
+  const c = cv.getContext("2d"), cw = cv.width, ch = cv.height;
+  c.clearRect(0, 0, cw, ch);
+  drawGraticule(c, cw, ch);
   // Ignore the end bins when scaling, so a clipped spike doesn't flatten the rest.
   let top = 1;
   for (const h of hist) for (let i = 2; i < 254; i++) top = Math.max(top, h[i]);
-  const colors = ["rgba(255,80,80,.55)", "rgba(80,220,100,.55)", "rgba(90,150,255,.55)", "rgba(230,230,230,.5)"];
+  const colors = ["rgba(255,80,80,.55)", "rgba(80,220,100,.55)", "rgba(90,150,255,.55)", "rgba(230,230,230,.48)"];
   c.globalCompositeOperation = "lighter";
   hist.forEach((h, k) => {
     c.fillStyle = colors[k];
-    c.beginPath(); c.moveTo(0, cv.height);
-    for (let i = 0; i < 256; i++) c.lineTo(i, cv.height - Math.min(cv.height, cv.height * h[i] / top));
-    c.lineTo(255, cv.height); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(0, ch);
+    for (let i = 0; i < 256; i++) c.lineTo(i * cw / 255, ch - Math.min(ch, ch * h[i] / top));
+    c.lineTo(cw, ch); c.closePath(); c.fill();
   });
   c.globalCompositeOperation = "source-over";
+}
+
+function drawWaveform(cv, buf, parade){
+  const c = cv.getContext("2d"), cw = cv.width, ch = cv.height;
+  c.clearRect(0, 0, cw, ch);
+  drawGraticule(c, cw, ch);
+  const {w, h, px} = buf;
+  const img = c.createImageData(cw, ch), d = img.data;
+  const stepY = Math.max(1, Math.floor(h / 160));
+  const stepX = Math.max(1, Math.floor(w / (parade ? 180 : 320)));
+  const gain = Math.max(10, Math.min(48, Math.round(420 / Math.max(1, (h / stepY)))));
+  const third = Math.floor(cw / 3);
+  for (let y = 0; y < h; y += stepY){
+    const rowOff = y * w * 4;
+    for (let x = 0; x < w; x += stepX){
+      const o = rowOff + x * 4;
+      const r = px[o], g = px[o+1], bl = px[o+2];
+      if (parade){
+        const bx = Math.min(third - 1, Math.floor(x * third / w));
+        const yr = ch - 1 - Math.floor(r * (ch - 1) / 255);
+        const yg = ch - 1 - Math.floor(g * (ch - 1) / 255);
+        const yb = ch - 1 - Math.floor(bl * (ch - 1) / 255);
+        const ir = (yr * cw + bx) * 4;
+        const ig = (yg * cw + third + bx) * 4;
+        const ib = (yb * cw + third * 2 + bx) * 4;
+        d[ir] = Math.min(255, d[ir] + gain); d[ir+1] = Math.min(255, d[ir+1] + (gain>>2)); d[ir+3] = 255;
+        d[ig+1] = Math.min(255, d[ig+1] + gain); d[ig] = Math.min(255, d[ig] + (gain>>2)); d[ig+3] = 255;
+        d[ib+2] = Math.min(255, d[ib+2] + gain); d[ib+1] = Math.min(255, d[ib+1] + (gain>>2)); d[ib+3] = 255;
+      } else {
+        const bx = Math.min(cw - 1, Math.floor(x * cw / w));
+        const lum = Math.round(0.2126*r + 0.7152*g + 0.0722*bl);
+        const yl = ch - 1 - Math.floor(lum * (ch - 1) / 255);
+        const il = (yl * cw + bx) * 4;
+        d[il] = Math.min(255, d[il] + gain);
+        d[il+1] = Math.min(255, d[il+1] + Math.round(gain * 0.9));
+        d[il+2] = Math.min(255, d[il+2] + Math.round(gain * 0.65));
+        d[il+3] = 255;
+      }
+    }
+  }
+  c.putImageData(img, 0, 0);
+  drawGraticule(c, cw, ch);
+}
+
+function updateCursorRGB(e){
+  const el = $("#cursorRGB");
+  if (!el || !SCOPE_BUF){ return; }
+  const b = shown(), r = b.getBoundingClientRect();
+  if (!r.width || !r.height || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom){
+    el.textContent = ""; return;
+  }
+  const x = Math.min(SCOPE_BUF.w - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * SCOPE_BUF.w)));
+  const y = Math.min(SCOPE_BUF.h - 1, Math.max(0, Math.floor((e.clientY - r.top) / r.height * SCOPE_BUF.h)));
+  const o = (y * SCOPE_BUF.w + x) * 4;
+  el.textContent = `R ${SCOPE_BUF.px[o]} · G ${SCOPE_BUF.px[o+1]} · B ${SCOPE_BUF.px[o+2]}`;
 }
 
 // ---------- .foveonlook: one file, the whole look ----------
@@ -695,9 +793,12 @@ function lookName(){
 
 async function exportImage(format, destination, space){
   const p = current();
+  const labelFmt = format === "tiff" ? "16-bit TIFF" : format === "png" ? "PNG" : format === "dng" ? "16-bit DNG" : "JPEG";
   toast(format === "rawdng" ? "Converting the raw data to DNG (can take up to about 30 seconds on Merrill and Quattro files)…"
-                         : `Saving full-size ${format === "tiff" ? "16-bit TIFF" : format === "dng" ? "16-bit DNG" : "JPEG"}…`, 60000);
-  const body = {format, id: S.photo.id, preset: p && !dirty() ? p.id : "", params: (!p || dirty()) && S.idx !== -2 ? S.params : null, comp: comp() === "1" && S.idx !== -2, denoise: +$("#nr").value, space: space || $("#cspace").value, destination: destination || "", look: lookName()};
+                         : `Saving ${labelFmt}…`, 60000);
+  const quality = +($("#expQuality")?.value || 95);
+  const maxEdge = +($("#expMaxEdge")?.value || 0);
+  const body = {format, id: S.photo.id, preset: p && !dirty() ? p.id : "", params: (!p || dirty()) && S.idx !== -2 ? S.params : null, comp: comp() === "1" && S.idx !== -2, denoise: +$("#nr").value, space: space || $("#cspace").value, destination: destination || "", look: lookName(), quality, maxEdge};
   let res;
   try {
     res = await fetch("/api/export", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
@@ -710,6 +811,17 @@ async function exportImage(format, destination, space){
   toast(`Saved: ${esc(path)}${lut ? `<br>+ the look as a LUT for your raw editor: ${esc(lut.split(/[\\/]/).pop())}` : ""} <a id="reveal">Show in folder</a>`, 9000);
   $("#reveal").onclick = () => revealInFolder(path);
   return {path, lut};
+}
+
+async function writeXMPSidecars(){
+  const ids = S.sel.size ? [...S.sel] : (S.photo ? [S.photo.id] : []);
+  if (!ids.length){ toast("Pick a photo first.", 3500); return; }
+  const p = current();
+  const body = {ids, preset: p && !dirty() ? p.id : "", params: (!p || dirty()) && S.idx !== -2 ? S.params : null, look: lookName()};
+  const res = await fetch("/api/xmp", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+  if (!res.ok){ toast("Writing XMP failed: " + esc(await res.text()), 6000); return; }
+  const d = await res.json();
+  toast(`Wrote ${d.ok} XMP sidecar${d.ok === 1 ? "" : "s"}${d.failed ? ` (${d.failed} failed)` : ""}.`, 5000);
 }
 
 // ---------- Finish: one obvious save ----------

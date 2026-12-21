@@ -22,13 +22,22 @@ var geo = struct {
 func geometryPath() string { return filepath.Join(filepath.Dir(configPath()), "geometry.json") }
 
 func loadGeometry() {
-	data, err := os.ReadFile(geometryPath())
+	p := geometryPath()
+	data, err := os.ReadFile(p)
 	if err != nil {
 		return
 	}
+	var m map[string]render.Geometry
+	if json.Unmarshal(data, &m) != nil {
+		backupCorruptJSON("geometry", p, data, 0o644)
+		return
+	}
+	if m == nil {
+		return
+	}
 	geo.Lock()
-	defer geo.Unlock()
-	json.Unmarshal(data, &geo.m)
+	geo.m = m
+	geo.Unlock()
 }
 
 func saveGeometryLocked() error {
@@ -36,10 +45,7 @@ func saveGeometryLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(geometryPath()), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(geometryPath(), data, 0o644)
+	return writeFileAtomic(geometryPath(), data, 0o644)
 }
 
 // geometryOf is ph's straighten + crop (zero = none).

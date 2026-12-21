@@ -137,20 +137,38 @@ func dataURL(img *image.RGBA) (string, error) {
 // paramArgs is the tool-facing shape of the adjustable parameters. Pointers
 // distinguish "not given" (keep the base preset's value) from zero.
 type paramArgs struct {
-	BasePresetID string   `json:"base_preset_id"`
-	Exposure     *float64 `json:"exposure"`
-	Contrast     *float64 `json:"contrast"`
-	Shadow       *float64 `json:"shadow"`
-	Highlight    *float64 `json:"highlight"`
-	FillLight    *float64 `json:"fill_light"`
-	Saturation   *float64 `json:"saturation"`
-	Sharpness    *float64 `json:"sharpness"`
-	R            *float64 `json:"color_adjust_r"`
-	G            *float64 `json:"color_adjust_g"`
-	B            *float64 `json:"color_adjust_b"`
-	ColorMode    *int     `json:"color_mode"`
-	Label        string   `json:"label"`
-	Summary      string   `json:"summary"`
+	BasePresetID   string   `json:"base_preset_id"`
+	Exposure       *float64 `json:"exposure"`
+	Contrast       *float64 `json:"contrast"`
+	Shadow         *float64 `json:"shadow"`
+	Highlight      *float64 `json:"highlight"`
+	FillLight      *float64 `json:"fill_light"`
+	Saturation     *float64 `json:"saturation"`
+	Sharpness      *float64 `json:"sharpness"`
+	SPPDetail      *float64 `json:"spp_detail"`
+	ChromaSmooth   *float64 `json:"chroma_smooth"`
+	R              *float64 `json:"color_adjust_r"`
+	G              *float64 `json:"color_adjust_g"`
+	B              *float64 `json:"color_adjust_b"`
+	WBTemp         *float64 `json:"wb_temp"`
+	WBTint         *float64 `json:"wb_tint"`
+	ColorMode      *int     `json:"color_mode"`
+	Film           *string  `json:"film"`
+	Paper          *string  `json:"paper"`
+	Push           *float64 `json:"push"`
+	Grain          *float64 `json:"grain"`
+	Halation       *float64 `json:"halation"`
+	Bloom          *float64 `json:"bloom"`
+	DIRCouplers    *float64 `json:"dir_couplers"`
+	SplitShadowHue *float64 `json:"split_shadow_hue"`
+	SplitShadowSat *float64 `json:"split_shadow_sat"`
+	SplitHighHue   *float64 `json:"split_high_hue"`
+	SplitHighSat   *float64 `json:"split_high_sat"`
+	SplitBalance   *float64 `json:"split_balance"`
+	VignetteAmount *float64 `json:"vignette_amount"`
+	VignetteMid    *float64 `json:"vignette_mid"`
+	Label          string   `json:"label"`
+	Summary        string   `json:"summary"`
 }
 
 func clamp(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
@@ -178,9 +196,34 @@ func (a paramArgs) resolve(presets map[string]preset.Preset) (preset.Params, str
 	set(&p.FillLight, a.FillLight, -2, 2)
 	set(&p.Saturation, a.Saturation, -2, 2)
 	set(&p.Sharpness, a.Sharpness, -2, 2)
+	set(&p.SPPDetail, a.SPPDetail, -1, 1)
+	set(&p.ChromaSmooth, a.ChromaSmooth, 0, 1)
 	set(&p.R, a.R, 0.7, 1.3)
 	set(&p.G, a.G, 0.7, 1.3)
 	set(&p.B, a.B, 0.7, 1.3)
+	set(&p.WBTemp, a.WBTemp, -1, 1)
+	set(&p.WBTint, a.WBTint, -1, 1)
+	if a.Film != nil {
+		p.Film = strings.TrimSpace(*a.Film)
+	}
+	if a.Paper != nil {
+		p.Paper = strings.TrimSpace(*a.Paper)
+	}
+	set(&p.Push, a.Push, -2, 4)
+	if a.Grain != nil {
+		p.Grain = clamp(*a.Grain, 0, 80)
+		p.GrainSet = true
+	}
+	set(&p.Halation, a.Halation, 0, 1)
+	set(&p.Bloom, a.Bloom, 0, 1)
+	set(&p.DIRCouplers, a.DIRCouplers, 0, 1)
+	set(&p.SplitShadowHue, a.SplitShadowHue, 0, 360)
+	set(&p.SplitShadowSat, a.SplitShadowSat, 0, 1)
+	set(&p.SplitHighHue, a.SplitHighHue, 0, 360)
+	set(&p.SplitHighSat, a.SplitHighSat, 0, 1)
+	set(&p.SplitBalance, a.SplitBalance, -1, 1)
+	set(&p.VignetteAmount, a.VignetteAmount, -1, 1)
+	set(&p.VignetteMid, a.VignetteMid, 0.05, 0.95)
 	if a.ColorMode != nil {
 		switch *a.ColorMode {
 		case preset.ModeStandard, preset.ModePortrait, preset.ModeLandscape:
@@ -202,11 +245,29 @@ func paramSchema(extra map[string]any, required ...string) map[string]any {
 		"highlight":      num("- pulls highlights down / recovers, + brightens them. -2..2, typical -0.9..0"),
 		"fill_light":     num("X3 Fill Light: + lifts shadows locally. -2..2, typical 0..0.7"),
 		"saturation":     num("-2..2; -1 is muted colour (about half), -2 = black & white"),
-		"sharpness":      num("-2..2, usually 0"),
-		"color_adjust_r": num("red multiplier 0.7..1.3 (1 = none)"),
-		"color_adjust_g": num("green multiplier 0.7..1.3"),
-		"color_adjust_b": num("blue multiplier 0.7..1.3 (<1 warms, >1 cools)"),
-		"color_mode":     map[string]any{"type": "integer", "enum": []int{4, 6, 7}, "description": "4 Standard, 6 Portrait (softer colour, skin kept), 7 Landscape (greens/blues pushed)"},
+		"sharpness":        num("-2..2, usually 0"),
+		"spp_detail":       num("SPP raw sharpening scale -1 (off) .. 0 (SPP default) .. +1"),
+		"chroma_smooth":    num("high-ISO colour blotch smoothing 0..1"),
+		"color_adjust_r":   num("red multiplier 0.7..1.3 (1 = none)"),
+		"color_adjust_g":   num("green multiplier 0.7..1.3"),
+		"color_adjust_b":   num("blue multiplier 0.7..1.3 (<1 warms, >1 cools)"),
+		"wb_temp":          num("white balance temperature -1 (cool) .. +1 (warm)"),
+		"wb_tint":          num("white balance tint -1 (green) .. +1 (magenta)"),
+		"color_mode":       map[string]any{"type": "integer", "enum": []int{4, 6, 7}, "description": "4 Standard, 6 Portrait (softer colour, skin kept), 7 Landscape (greens/blues pushed)"},
+		"film":             map[string]any{"type": "string", "description": "Optional film stock name from the library (e.g. 'Kodak Portra 400', 'Fujichrome Velvia 50', 'Ilford HP5 Plus 400')"},
+		"paper":            map[string]any{"type": "string", "description": "Optional printing paper or scanner mode (e.g. 'Kodak Endura Premier', 'Frontier SP-3000')"},
+		"push":             num("film push/pull in stops (-2..4)"),
+		"grain":            num("film grain RMS-equivalent 0..80"),
+		"halation":         num("red-layer film halation 0..1"),
+		"bloom":            num("neutral optical highlight bloom 0..1"),
+		"dir_couplers":     num("colour-negative DIR coupler inter-image depth 0..1"),
+		"split_shadow_hue": num("split-toning shadow hue 0..360 deg"),
+		"split_shadow_sat": num("split-toning shadow strength 0..1"),
+		"split_high_hue":   num("split-toning highlight hue 0..360 deg"),
+		"split_high_sat":   num("split-toning highlight strength 0..1"),
+		"split_balance":    num("split-toning balance -1..1"),
+		"vignette_amount":  num("radial colour vignette -1 (darken corners) .. +1 (brighten)"),
+		"vignette_mid":     num("vignette midpoint 0.05..0.95"),
 	}
 	for k, v := range extra {
 		props[k] = v
@@ -246,19 +307,81 @@ func tools() []Tool {
 
 func presetLine(p preset.Preset) string {
 	q := p.Params
-	return fmt.Sprintf("%s | %s | exp %+.2f con %+.2f shd %+.2f hl %+.2f fill %+.2f sat %+.2f rgb %.2f/%.2f/%.2f %s",
-		p.ID, p.Name, q.Exposure, q.Contrast, q.Blackness, q.Highlight, q.FillLight, q.Saturation, q.R, q.G, q.B, preset.ModeName(q.ColorMode))
+	var extra []string
+	if q.Film != "" {
+		extra = append(extra, "film="+q.Film)
+	}
+	if q.Paper != "" {
+		extra = append(extra, "paper="+q.Paper)
+	}
+	if q.Mono {
+		extra = append(extra, "mono")
+	}
+	if q.MaxDetail {
+		extra = append(extra, "maxDetail")
+	}
+	suffix := ""
+	if len(extra) > 0 {
+		suffix = " [" + strings.Join(extra, ", ") + "]"
+	}
+	return fmt.Sprintf("%s | %s | exp %+.2f con %+.2f shd %+.2f hl %+.2f fill %+.2f sat %+.2f rgb %.2f/%.2f/%.2f %s%s",
+		p.ID, p.Name, q.Exposure, q.Contrast, q.Blackness, q.Highlight, q.FillLight, q.Saturation, q.R, q.G, q.B, preset.ModeName(q.ColorMode), suffix)
 }
 
-const systemPrompt = `You are an expert photo editor for Sigma Foveon cameras (SD1 Merrill, SD15), working inside "Foveon Lab".
-Your job: choose the Sigma Photo Pro (SPP) preset that suits THIS photo best, fine-tune its sliders, and explain briefly.
+func systemPromptFor(photo Photo) string {
+	cam := photo.Camera
+	if cam == "" {
+		cam = "Sigma Foveon / DNG"
+	}
+	return fmt.Sprintf(`You are an expert photo editor for %s cameras, working inside "Foveon Lab".
+Your job: choose the preset or film look that suits THIS photo best, fine-tune its sliders (including WB temperature/tint, film/paper, bloom/halation, split toning, vignette, and detail/chroma smooth where helpful), and explain briefly.
 
 How it works:
-- You see the photo as an emulation of SPP rendering (not pixel-exact SPP). Judge looks, not tiny differences.
-- Every render comes with objective stats. Trust them for clipping and brightness: avoid clipped highlights above ~1% unless they are light sources or specular glints, and crushed shadows above ~2% unless the photo is meant to be low-key.
+- You see the photo as Foveon Lab renders it. Judge looks, tone, colour harmony and mood, not tiny pixel differences.
+- Every render comes with objective stats. Trust them for clipping and brightness: avoid clipped highlights above ~1%% unless they are light sources or specular glints, and crushed shadows above ~2%% unless the photo is meant to be low-key.
 - Workflow: (1) look at the photo and decide what it needs (scene, light, mood, subject). (2) shortlist with render_presets — at most 3 calls, up to 6 presets each, chosen by name/params that fit the scene. (3) pick the best one and fine-tune it with render (at most 4 calls), changing only what it needs. (4) call finish.
 - Prefer small, purposeful adjustments. Keep skin natural in portraits. Respect the photographer's direction if one is given.
-- Keep your text short. Always act through tools; end with finish.`
+- Keep your text short. Always act through tools; end with finish.`, cam)
+}
+
+// pruneOldImages returns a copy of msgs keeping the initial user photo (index 1)
+// and the most recent keepRecent image-bearing messages, replacing older base64
+// renders with short text placeholders to bound prompt token usage.
+func pruneOldImages(msgs []Message, keepRecent int) []Message {
+	var imgIdx []int
+	for i := 2; i < len(msgs); i++ {
+		if parts, ok := msgs[i].Content.([]Part); ok {
+			for _, p := range parts {
+				if p.Type == "image_url" {
+					imgIdx = append(imgIdx, i)
+					break
+				}
+			}
+		}
+	}
+	if len(imgIdx) <= keepRecent {
+		return msgs
+	}
+	drop := map[int]bool{}
+	for _, idx := range imgIdx[:len(imgIdx)-keepRecent] {
+		drop[idx] = true
+	}
+	out := make([]Message, len(msgs))
+	copy(out, msgs)
+	for idx := range drop {
+		parts := out[idx].Content.([]Part)
+		var kept []Part
+		for _, p := range parts {
+			if p.Type == "image_url" {
+				kept = append(kept, Part{Type: "text", Text: "[earlier render omitted to save tokens]"})
+			} else {
+				kept = append(kept, p)
+			}
+		}
+		out[idx].Content = kept
+	}
+	return out
+}
 
 // Run executes the agent loop, sending progress to emit. It returns the
 // final result, or an error if the model never finished.
@@ -313,17 +436,17 @@ func Run(ctx context.Context, cfg Config, photo Photo, direction string, candida
 	}
 
 	msgs := []Message{
-		{Role: "system", Content: systemPrompt},
+		{Role: "system", Content: systemPromptFor(photo)},
 		{Role: "user", Content: []Part{{Type: "text", Text: intro}, {Type: "image_url", ImageURL: &ImageURL{URL: origURL}}}},
 	}
 	var usage Usage
 	nudged := false
 	for step := 1; step <= cfg.MaxSteps; step++ {
-		req := chatRequest{Model: cfg.Model, Messages: msgs, Tools: tools(), MaxTokens: 4000}
+		req := chatRequest{Model: cfg.Model, Messages: pruneOldImages(msgs, 2), Tools: tools(), MaxTokens: 4000}
 		if step == cfg.MaxSteps {
 			req.ToolChoice = map[string]any{"type": "function", "function": map[string]string{"name": "finish"}}
 			msgs = append(msgs, Message{Role: "user", Content: "Step budget reached: call finish now with your best choice."})
-			req.Messages = msgs
+			req.Messages = pruneOldImages(msgs, 2)
 		}
 		emit(Event{Type: "status", Text: "thinking…", Step: step})
 		resp, err := cfg.chat(ctx, req)

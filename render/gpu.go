@@ -157,10 +157,16 @@ type GPURecipe struct {
 	// slider, with GrainGain (the export's retained sharpening gain).
 	GrainPost bool    `json:"grainPost,omitempty"`
 	GrainGain float32 `json:"grainGain,omitempty"`
-	// Halation (render/film.go haloLight + addHalo): 3-pass box blur of radius
-	// HaloRadius on (R + 0.3·G), added back in linear light scaled by HaloK.
+	// Halation & Optical Bloom (render/film.go + render/grading.go): 3-pass
+	// box blur of radius HaloRadius; R = halation, G = bloom.
 	HaloRadius int     `json:"haloRadius,omitempty"`
 	HaloK      float32 `json:"haloK,omitempty"`
+	BloomK     float32 `json:"bloomK,omitempty"`
+	// Creative grading (render/grading.go).
+	WBGain   *[3]float32 `json:"wbGain,omitempty"`
+	Split    *GPUSplit   `json:"split,omitempty"`
+	VigAmt   float32     `json:"vigAmt,omitempty"`
+	VigMid   float32     `json:"vigMid,omitempty"`
 	// Density filters (render/density.go): NDGain is the neutral filter's
 	// per-channel gain (1 = none); GND is a graduated filter's geometry.
 	NDGain     float32     `json:"ndGain,omitempty"`
@@ -180,6 +186,15 @@ type GPURecipe struct {
 	// A colour film (colorfilm.go): its matrices here; its curves and 3-D
 	// table from /api/gpu/colorfilm?key= (GPUColorFilmData), fetched once.
 	ColorFilm *GPUColorFilm `json:"colorFilm,omitempty"`
+}
+
+// GPUSplit carries split-toning parameters for the GPU PIX shader.
+type GPUSplit struct {
+	SRGB [3]float32 `json:"sRGB"`
+	HRGB [3]float32 `json:"hRGB"`
+	SSat float32    `json:"sSat"`
+	HSat float32    `json:"hSat"`
+	Mid  float32    `json:"mid"`
 }
 
 // GPUColorFilm is a colour film's per-render part.
@@ -324,9 +339,26 @@ func NewGPURecipe(b *Base, p preset.Params, c Compensation) *GPURecipe {
 			r.SGrain = g
 		}
 	}
-	if p.Halation > 0 {
+	gr := newGrading(b, p, false)
+	if p.Halation > 0 || p.Bloom > 0 {
 		r.HaloRadius = max(1, int(math.Round(haloSigma/b.pitch(p))))
-		r.HaloK = float32(math.Min(1, p.Halation) * haloMax)
+		if p.Halation > 0 {
+			r.HaloK = float32(math.Min(1, p.Halation) * haloMax)
+		}
+		if p.Bloom > 0 {
+			r.BloomK = gr.bloomK
+		}
+	}
+	if gr.wbOn {
+		wbg := gr.wb
+		r.WBGain = &wbg
+	}
+	if gr.splitOn {
+		r.Split = &GPUSplit{SRGB: gr.sRGB, HRGB: gr.hRGB, SSat: gr.sSat, HSat: gr.hSat, Mid: gr.splitMid}
+	}
+	if gr.vigOn {
+		r.VigAmt = gr.vigAmt
+		r.VigMid = gr.vigMid
 	}
 	// Colour blotches reads a second, smoothed copy of the image: the page
 	// renders it on the CPU instead of taking another texture unit.

@@ -45,32 +45,14 @@ func configPath() string {
 	return filepath.Join(dir, "foveon-lab", "config.json")
 }
 
-func loadConfig() (appConfig, bool) {
-	var c appConfig
-	data, err := os.ReadFile(configPath())
-	if err != nil {
-		return c, false
-	}
-	return c, json.Unmarshal(data, &c) == nil
-}
-
-// saveConfig replaces the config file in one step: the new text goes to a
-// temporary file beside it, which is then renamed over the old one. Writing
-// the file in place left it empty or half-written if the app died mid-write,
-// and the next start then read no folders, favourites or API key.
-//
-// A caller that changes one setting uses updateConfig, not this: a bare
-// load-then-save can overwrite a change another request made in between.
-func saveConfig(c appConfig) error {
-	p := configPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+// writeFileAtomic replaces path in one step via a temporary file in the same
+// directory, synced before rename. On failure the temporary file is removed.
+func writeFileAtomic(p string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), "config-*.tmp")
+	tmp, err := os.CreateTemp(dir, filepath.Base(p)+"-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -83,7 +65,7 @@ func saveConfig(c appConfig) error {
 		werr = cerr
 	}
 	if werr == nil {
-		werr = os.Chmod(name, 0o600) // may hold an API key
+		werr = os.Chmod(name, perm)
 	}
 	if werr == nil {
 		werr = os.Rename(name, p)
@@ -92,6 +74,44 @@ func saveConfig(c appConfig) error {
 		os.Remove(name)
 	}
 	return werr
+}
+
+// backupCorruptJSON sets aside an unreadable JSON file as <p>.bad and logs a
+// warning so corrupt state is never silently discarded.
+func backupCorruptJSON(kind, p string, data []byte, perm os.FileMode) {
+	if werr := writeFileAtomic(p+".bad", data, perm); werr != nil {
+		log.Printf("%s: %s is not valid JSON (and backup failed: %v)", kind, p, werr)
+		return
+	}
+	log.Printf("%s: %s is not valid JSON; kept as %s.bad", kind, p, p)
+}
+
+func loadConfig() (appConfig, bool) {
+	var c appConfig
+	data, err := os.ReadFile(configPath())
+	if err != nil {
+		return c, false
+	}
+	if json.Unmarshal(data, &c) != nil {
+		backupCorruptJSON("config", configPath(), data, 0o600)
+		return appConfig{}, false
+	}
+	return c, true
+}
+
+// saveConfig replaces the config file in one step: the new text goes to a
+// temporary file beside it, which is then renamed over the old one. Writing
+// the file in place left it empty or half-written if the app died mid-write,
+// and the next start then read no folders, favourites or API key.
+//
+// A caller that changes one setting uses updateConfig, not this: a bare
+// load-then-save can overwrite a change another request made in between.
+func saveConfig(c appConfig) error {
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(configPath(), data, 0o600) // may hold an API key
 }
 
 // cfgMu serialises read-modify-write of the config file.

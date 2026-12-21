@@ -476,6 +476,7 @@ type Base struct {
 
 	filmMu sync.Mutex
 	halos  map[int][]float32 // halation light by spread (film.go)
+	blooms map[int][]float32 // optical bloom light by spread (grading.go)
 
 	// Per-pixel Fill Light inputs, fixed for the image: the mask, and the
 	// two surroundings minus the pixel's own brightness (computed once,
@@ -728,6 +729,7 @@ func renderIntoOpt(b *Base, p preset.Params, c Compensation, deferGrain bool, pu
 	op := newPixOp(p, c)
 	op.forBase(b)
 	dens := densitySetupFor(p)
+	gr := newGrading(b, p, true)
 	// SPP's monochrome grain and the film library's/manual grain are two
 	// different grains. When the mono one is on, it is the grain: the film
 	// grain is skipped so a preset cannot show both at once.
@@ -779,6 +781,8 @@ func renderIntoOpt(b *Base, p preset.Params, c Compensation, deferGrain bool, pu
 					pr, pg, pb = max(0, pr+ct*cd[i]), max(0, pg+ct*cd[i+1]), max(0, pb+ct*cd[i+2])
 				}
 				r, g, bl := film.addHalo(y*w+x, pr, pg, pb)
+				r, g, bl = gr.addBloom(y*w+x, r, g, bl)
+				r, g, bl = gr.applyWB(r, g, bl)
 				r, g, bl = op.applyAt(y*w+x, r, g, bl, m, da, db)
 				r, g, bl = op.monoShade(b, x, y, r, g, bl)
 				if film != nil && !film.deferGrain {
@@ -788,7 +792,8 @@ func renderIntoOpt(b *Base, p preset.Params, c Compensation, deferGrain bool, pu
 					r, g, bl = sg.apply(y*w+x, r, g, bl)
 				}
 				r, g, bl = op.applyMonoTone(r, g, bl)
-				if gain := dens.gain(x, y, w, h); gain != 1 {
+				r, g, bl = gr.applySplit(r, g, bl)
+				if gain := dens.gain(x, y, w, h) * gr.vigGain(x, y, w, h); gain != 1 {
 					r, g, bl = r*gain, g*gain, bl*gain
 				}
 				put(y*w+x, r, g, bl)

@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/biopoetic/foveon-lab/x3f"
 )
@@ -80,6 +79,7 @@ type memGate struct {
 	mu    sync.Mutex
 	used  int64
 	limit int64
+	wake  chan struct{}
 }
 
 func newMemGate(limit int64) *memGate { return &memGate{limit: limit} }
@@ -95,11 +95,15 @@ func (g *memGate) acquire(ctx context.Context, n int64) bool {
 			g.mu.Unlock()
 			return true
 		}
+		if g.wake == nil {
+			g.wake = make(chan struct{})
+		}
+		ch := g.wake
 		g.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(15 * time.Millisecond):
+		case <-ch:
 		}
 	}
 }
@@ -112,6 +116,10 @@ func (g *memGate) release(n int64) {
 	g.used -= n
 	if g.used < 0 {
 		g.used = 0
+	}
+	if g.wake != nil {
+		close(g.wake)
+		g.wake = nil
 	}
 	g.mu.Unlock()
 }

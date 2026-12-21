@@ -17,5 +17,5 @@ func TestScanTiming(t *testing.T) {
 	}
 	start := time.Now()
 	photos := scanPhotos(strings.Split(roots, ";"), false)
-	t.Logf("%d photos in %s (last scan cache: %s)", len(photos), time.Since(start).Round(time.Millisecond), lastScanCache)
+	t.Logf("%d photos in %s (last scan cache: %s)", len(photos), time.Since(start).Round(time.Millisecond), getLastScanCache())
 }

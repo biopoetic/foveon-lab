@@ -4,14 +4,15 @@
 // its reset), and which start closed.
 const GROUPS = {
   tone: ["exposure","contrast","blackness","highlight","fillLight","maxDetail"],
-  colour: ["saturation","r","g","b","colorMode"],
+  colour: ["saturation","wbTemp","wbTint","r","g","b","colorMode"],
   mono: ["mono","monoMixSet","monoR","monoG","monoB","monoTone","monoShadeRadius","monoShadeAmount","monoGrainSize","monoGrainRough"],
   detail: ["sharpness","sppDetail","chromaSmooth"],
   layer: ["layerBottom","layerMiddle","layerTop","filter"],
-  film: ["grain","halation","filmWidth","film","developer","devTime","push","filter","paper","grade","ccY","ccM","ccC","printExp","dirCouplers","nd","ndMetered","gnd","gndAngle","gndPos","gndSoft"],
-  geometry: [], export: [], keys: [],
+  film: ["grain","halation","bloom","filmWidth","film","developer","devTime","push","filter","paper","grade","ccY","ccM","ccC","printExp","dirCouplers","nd","ndMetered","gnd","gndAngle","gndPos","gndSoft"],
+  grading: ["splitShadowHue","splitShadowSat","splitHighHue","splitHighSat","splitBalance","vignetteAmount","vignetteMid"],
+  geometry: [], snapshots: [], export: [], keys: [],
 };
-const GROUPS_CLOSED = new Set(store.get("groupsClosed", ["keys"]));
+const GROUPS_CLOSED = new Set(store.get("groupsClosed", ["keys", "snapshots", "grading"]));
 
 function buildSliders(){
   // Each slider goes into its group: first in the group, except the layer
@@ -194,8 +195,8 @@ function filterLabel(f){
   // brackets. Several makers sell the same filter and none publishes a curve
   // of its own, so they are one entry, not several that would render alike.
   const prods = f.products && f.products.length
-    ? ` <span class="dim">(${f.products.map(esc).join(", ")})</span>` : "";
-  const ev = f.evidence === "measured" ? "" : ` <span class="dim">[${f.evidence}]</span>`;
+    ? ` (${f.products.map(esc).join(", ")})` : "";
+  const ev = f.evidence === "measured" ? "" : ` [${esc(f.evidence)}]`;
   return esc(f.physical) + prods + ev;
 }
 // filterMatches reports whether a catalogue entry matches a search: its
@@ -829,7 +830,7 @@ function openDetail(i, noRender){
   $("#gridView").style.display = "none";
   $("#detail").classList.add("on");
   syncSliders();
-  if (!noRender) renderBig();
+  if (!noRender){ histTick(); renderBig(); }
 }
 
 // keepView: the app closed the editor itself (the photo cannot be shown, or
@@ -848,7 +849,7 @@ function closeDetail(keepView){
 // its sliders and its crop. A snapshot is taken once the state has been
 // still for half a second, so a slider drag is one step, not a hundred.
 // The history is per photo: changing photo starts it again.
-const HIST = {undo: [], redo: [], cur: null, applying: false};
+const HIST = {undo: [], redo: [], cur: null, applying: false, timer: null};
 function snapState(){
   if (!S.photo) return null;
   return {photo: S.photo.id, idx: S.idx, preset: current()?.id || "",
@@ -856,10 +857,12 @@ function snapState(){
 }
 function sameSnap(a, b){
   return !!a && !!b && a.photo === b.photo && a.preset === b.preset &&
+    a.idx === b.idx &&
     JSON.stringify(a.params) === JSON.stringify(b.params) &&
     JSON.stringify(a.geo) === JSON.stringify(b.geo);
 }
 function histTick(){
+  clearTimeout(HIST.timer); HIST.timer = null;
   if (HIST.applying) return;
   const s = snapState();
   if (!s) return;
@@ -871,28 +874,68 @@ function histTick(){
   HIST.redo = [];
   paintUndo();
 }
-setInterval(histTick, 500);
+function histSchedule(ms = 350){
+  if (HIST.applying) return;
+  clearTimeout(HIST.timer);
+  HIST.timer = setTimeout(histTick, ms);
+}
 function paintUndo(){
   const u = $("#undoBtn"), r = $("#redoBtn");
   if (u) u.disabled = !HIST.undo.length;
   if (r) r.disabled = !HIST.redo.length;
+  paintHistory();
+}
+function snapSummary(s, prev){
+  if (!prev) return s.preset ? (S.list.find(p => p.id === s.preset)?.name || "Preset") : (s.idx === -2 ? "Original" : "Neutral");
+  if (s.preset !== prev.preset) return "Preset: " + (S.list.find(p => p.id === s.preset)?.name || "Neutral");
+  if (JSON.stringify(s.geo) !== JSON.stringify(prev.geo)) return "Crop / rotate";
+  const diffs = [];
+  for (const k of Object.keys(s.params || {})){
+    if (s.params[k] !== prev.params?.[k]) diffs.push(k);
+  }
+  if (!diffs.length) return "State";
+  return diffs.slice(0, 2).join(", ") + (diffs.length > 2 ? ` +${diffs.length - 2}` : "");
+}
+function paintHistory(){
+  const list = $("#histList");
+  if (!list) return;
+  const all = [...HIST.undo, ...(HIST.cur ? [HIST.cur] : []), ...[...HIST.redo].reverse()];
+  const curIdx = HIST.undo.length;
+  if (!all.length){ list.innerHTML = '<div class="src">No history yet.</div>'; return; }
+  list.innerHTML = all.map((s, i) => `<div class="histRow${i === curIdx ? " cur" : ""}" data-hi="${i}"><span class="hname">${i + 1}. ${esc(snapSummary(s, all[i - 1]))}</span></div>`).join("");
+  list.querySelectorAll(".histRow").forEach(el => el.onclick = () => jumpHistory(+el.dataset.hi));
+  list.scrollTop = list.scrollHeight;
+}
+async function jumpHistory(target){
+  const all = [...HIST.undo, ...(HIST.cur ? [HIST.cur] : []), ...[...HIST.redo].reverse()];
+  if (target < 0 || target >= all.length) return;
+  HIST.undo = all.slice(0, target);
+  HIST.redo = all.slice(target + 1).reverse();
+  await applySnap(all[target]);
+}
+function setPresetLabels(i){
+  const p = S.list[i] || null;
+  S.base = {...NEUTRAL, ...(p ? p.params : {})};
+  $("#pName").textContent = p ? p.name : (i === -2 ? "Original (camera JPEG)" : "Neutral");
+  $("#pSrc").textContent = p && p.params?.maxDetail
+    ? "Max Detail develops the raw sensor layers. The sliders below start at zero and adjust that development; Reset returns them to zero."
+    : p ? (p.source || "") : i === -2 ? "The camera's own picture, with no processing."
+    : "The neutral development, as Sigma Photo Pro shows the file. Tune it with the sliders, or press ← Looks to compare looks and films.";
+  $("#dName").textContent = p ? `${i+1}/${S.list.length} · ${p.name}` : $("#pName").textContent;
 }
 // applySnap puts a remembered state back: preset labels, sliders and crop.
 async function applySnap(s){
   HIST.applying = true;
+  clearTimeout(HIST.timer); HIST.timer = null;
   try {
     if (JSON.stringify(GEO[s.photo] || {}) !== JSON.stringify(s.geo)) await saveGeometry({...s.geo});
-    if (s.preset && s.preset !== (current()?.id || "")){
-      const i = S.list.findIndex(p => p.id === s.preset);
-      if (i >= 0){
-        S.idx = i;
-        const p = current();
-        S.base = {...NEUTRAL, ...(p.params || {})};
-        $("#pName").textContent = p.name;
-        $("#pSrc").textContent = p.params?.maxDetail
-          ? "Max Detail develops the raw sensor layers. The sliders below start at zero and adjust that development; Reset returns them to zero."
-          : (p.source || "");
-        $("#dName").textContent = `${i+1}/${S.list.length} · ${p.name}`;
+    if (s.preset !== (current()?.id || "") || s.idx !== S.idx){
+      if (s.preset){
+        const i = S.list.findIndex(p => p.id === s.preset);
+        if (i >= 0){ S.idx = i; setPresetLabels(i); }
+      } else {
+        S.idx = s.idx === -2 ? -2 : -1;
+        setPresetLabels(S.idx);
       }
     }
     S.params = {...s.params};
@@ -902,6 +945,7 @@ async function applySnap(s){
   }
 }
 async function undoStep(){
+  histTick();
   if (!HIST.undo.length){ toast("Nothing to undo", 2500); return; }
   HIST.redo.push(HIST.cur);
   await applySnap(HIST.undo.pop());
@@ -918,7 +962,7 @@ function stepPreset(d){
   openDetail(n);
 }
 
-function bigW(){ const st = $("#stage"); return Math.min(1600, Math.round(st.clientWidth * (window.devicePixelRatio||1) / 40) * 40); }
+function bigW(){ const st = $("#stage"); return Math.min(2800, Math.round(st.clientWidth * (window.devicePixelRatio||1) / 40) * 40); }
 
 let renderSeq = 0, renderTimer = 0;
 // While a slider is dragged (changes closer than 400 ms apart) the view
@@ -948,7 +992,7 @@ function renderFast(){
 // ---------- 100% view ----------
 // ZOOM: the window's centre (cx, cy) as fractions of the full-resolution,
 // geometry-applied frame; full = [W, H, x0, y0] from the last response.
-const ZOOM = {on: false, cx: .5, cy: .5, full: null, drag: null, scale: 1};
+const ZOOM = {on: false, cx: .5, cy: .5, full: null, drag: null, scale: 1, timer: null, ctl: null, space: false};
 function zoomQuery(){
   const st = $("#stage"), d = window.devicePixelRatio || 1, s = ZOOM.scale || 1;
   return `&z=1&zx=${ZOOM.cx.toFixed(4)}&zy=${ZOOM.cy.toFixed(4)}&zw=${Math.round(st.clientWidth * d / s)}&zh=${Math.round(st.clientHeight * d / s)}`;
@@ -959,11 +1003,16 @@ function zoomBadge(){
   if (!ZOOM.on){ b.textContent = ""; return; }
   b.textContent = Math.round(ZOOM.scale * 100) + "%";
 }
+function scheduleZoomRender(){
+  clearTimeout(ZOOM.timer);
+  ZOOM.timer = setTimeout(() => renderBig(), 45);
+}
 // zoomAt changes the magnification by factor, keeping the point under the
 // cursor where it is. From the fit view it starts the 100% view there.
 function zoomAt(e, factor){
   if (CROP.on) return;
-  const st = $("#stage"), r = st.getBoundingClientRect();
+  const st = $("#stage"), r = (ZOOM.on ? st : shown()).getBoundingClientRect();
+  if (!r.width || !r.height) return;
   const u = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
   const v = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
   if (!ZOOM.on){
@@ -972,7 +1021,7 @@ function zoomAt(e, factor){
     ZOOM.cx = u; ZOOM.cy = v;
     $("#stage").classList.add("zoomed");
     $("#zoomBtn")?.classList.add("on");
-    renderBig(); zoomBadge();
+    zoomBadge(); scheduleZoomRender();
     return;
   }
   const s1 = Math.max(1, Math.min(8, ZOOM.scale * factor));
@@ -986,12 +1035,14 @@ function zoomAt(e, factor){
   ZOOM.scale = s1;
   ZOOM.cx = Math.max(0, Math.min(1, px - (u - 0.5) * (st.clientWidth * d / s1) / fw));
   ZOOM.cy = Math.max(0, Math.min(1, py - (v - 0.5) * (st.clientHeight * d / s1) / fh));
-  renderBig(); zoomBadge();
+  zoomBadge(); scheduleZoomRender();
 }
 async function renderZoom(url, seq){
+  if (ZOOM.ctl) ZOOM.ctl.abort();
+  ZOOM.ctl = new AbortController();
   const busy = setTimeout(() => $("#busy").style.display = "block", 150);
   try {
-    const res = await fetch(url + zoomQuery());
+    const res = await fetch(url + zoomQuery(), {signal: ZOOM.ctl.signal});
     if (!res.ok) throw new Error(await res.text());
     const f = (res.headers.get("X-Full") || "").split(",").map(Number);
     const blob = await res.blob();
@@ -1001,7 +1052,7 @@ async function renderZoom(url, seq){
     big.onload = () => { big.style.width = $("#stage").clientWidth + "px"; big.style.transform = ""; zoomBadge(); afterBig(); };
     big.src = URL.createObjectURL(blob);
     if (old.startsWith("blob:")) URL.revokeObjectURL(old);
-  } catch (e) { toast("Render failed: " + esc(e.message)); }
+  } catch (e) { if (e.name !== "AbortError") toast("Render failed: " + esc(e.message)); }
   finally { clearTimeout(busy); $("#busy").style.display = "none"; }
 }
 // setZoom turns the 100% view on (centred at cx, cy) or off.
@@ -1025,9 +1076,11 @@ function zoomInit(){
     e.preventDefault();
     zoomAt(e, Math.exp(-e.deltaY * 0.0015));
   }, {passive: false});
-  big.addEventListener("dblclick", e => {
+  $("#stage").addEventListener("dblclick", e => {
+    if (!S.photo || CROP.on || e.target.closest("#cropBar")) return;
     if (ZOOM.on){ setZoom(false); return; }
-    const r = big.getBoundingClientRect();
+    const r = shown().getBoundingClientRect();
+    if (!r.width || !r.height) return;
     setZoom(true, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)));
   });
   big.addEventListener("mousedown", e => {
@@ -1058,10 +1111,10 @@ function zoomInit(){
 // In plain viewing the photo is drawn on the GPU from the Base and a recipe
 // of the settings; zoom, crop, the camera original and settings the recipe
 // sends back to the CPU (colour blotches) use the server render.
-const GPUV = {ok: null, busy: false, pending: false};
+const GPUV = {ok: null, busy: false, pending: false, ctl: null};
 function gpuUsable(showOrig){
   if (showOrig || ZOOM.on || CROP.on || store.get("gpu", true) === false) return false;
-  if (GPUV.ok === null){ try { GPUV.ok = GPU.init($("#bigGL")); } catch (e) { console.warn("GPU preview off:", e); GPUV.ok = false; } }
+  if (GPUV.ok === null){ try { GPUV.ok = GPU.init($("#bigGL"), () => { GPUV.ok = false; gpuOff(); if ($("#detail").classList.contains("on")) renderBig(); }, () => { GPUV.ok = null; if ($("#detail").classList.contains("on")) renderBig(); }); } catch (e) { console.warn("GPU preview off:", e); GPUV.ok = false; } }
   return GPUV.ok;
 }
 function gpuOff(){ $("#stage").classList.remove("gpu"); }
@@ -1073,7 +1126,10 @@ async function renderGPU(url, seq){
   const p = new URLSearchParams(query), f = JSON.parse(p.get("p") || "{}").filter || "";
   const key = ["id", "w", "comp", "m", "g", "src"].map(k => k + "=" + (p.get(k) || "")).join("&") + (f.startsWith("ir-") ? "&ir=" + f : "");
   try {
-    const resp = await fetch("/api/gpu/recipe?" + query), src = resp.headers.get("X-Base-Source") || "";
+    if (GPUV.ctl) GPUV.ctl.abort();
+    GPUV.ctl = new AbortController();
+    const resp = await fetch("/api/gpu/recipe?" + query, {signal: GPUV.ctl.signal}), src = resp.headers.get("X-Base-Source") || "";
+    if (!resp.ok) throw new Error("recipe " + resp.status);
     const r = await resp.json();
     // A new Base when the photo or size changes, or its source does (a colour
     // film renders from the raw layers; the raw decode replaces the JPEG).
@@ -1084,11 +1140,12 @@ async function renderGPU(url, seq){
     if (seq !== renderSeq) return true;
     GPU.draw(r);
     $("#stage").classList.add("gpu");
+    syncOrigImg();
     // The histogram reads the image back from the GPU (~50 ms): not on
     // every frame of a drag, once it settles.
     clearTimeout(GPUV.hist); GPUV.hist = setTimeout(afterBig, 250);
     return true;
-  } catch (e) { console.warn("GPU render failed:", e); return false; }
+  } catch (e) { if (e.name === "AbortError") return true; console.warn("GPU render failed:", e); return false; }
 }
 // gpuNow draws the current settings, at most one at a time (the latest wins).
 async function gpuNow(){
@@ -1097,8 +1154,18 @@ async function gpuNow(){
   try { await renderBig(); } finally { GPUV.busy = false; if (GPUV.pending) gpuNow(); }
 }
 
+function syncOrigImg(){
+  if (!S.photo || !VIEW.split) return;
+  const u = renderURL({w: bigW(), comp: "0", camera: true, big: true});
+  if ($("#bigOrig").dataset.origUrl !== u){
+    $("#bigOrig").dataset.origUrl = u;
+    $("#bigOrig").src = u;
+  }
+}
+
 async function renderBig(showOrig){
   if (!S.photo) return;
+  if (!showOrig) histSchedule();
   const seq = ++renderSeq;
   const p = current();
   let url;
@@ -1116,7 +1183,7 @@ async function renderBig(showOrig){
   const img = new Image();
   const busy = setTimeout(() => $("#busy").style.display = "block", 150);
   img.onload = () => { clearTimeout(busy); $("#busy").style.display = "none"; if (seq === renderSeq){ $("#big").src = img.src; $("#big").onload = afterBig; } };
-  if (!showOrig) $("#bigOrig").src = renderURL({w: bigW(), comp: "0", camera: true, big: true});
+  if (!showOrig) syncOrigImg();
   img.onerror = () => { clearTimeout(busy); $("#busy").style.display = "none"; toast("Render failed."); };
   img.src = url;
 }
@@ -1220,6 +1287,7 @@ function cropLayout(){
 }
 function cropOpen(){
   if (!S.photo || CROP.on) return;
+  gpuOff();
   if (ZOOM.on){ ZOOM.on = false; $("#stage").classList.remove("zoomed"); $("#zoomBtn")?.classList.remove("on"); $("#big").style.width = ""; }
   const g0 = GEO[S.photo.id] || {};
   CROP.on = true;
@@ -1260,6 +1328,12 @@ function cropInit(){
   $("#cropCancel").onclick = cropClose;
   $("#cropDone").onclick = cropSave;
   $("#cropReset").onclick = () => { CROP.g.angle = 0; $("#cropAsp").value = "0"; cropFull(); cropLayout(); };
+  const cropGrids = ["", "grid-golden", "grid-cross", "grid-none"];
+  let cropGridIdx = 0;
+  $("#cropGrid").onclick = () => {
+    cropGridIdx = (cropGridIdx + 1) % cropGrids.length;
+    $("#cropBox").className = cropGrids[cropGridIdx];
+  };
   const setAng = v => {
     CROP.g.angle = Math.max(-45, Math.min(45, +v || 0));
     // Keep the crop inside the new valid area (shrinks around its centre).
@@ -1285,6 +1359,29 @@ function cropInit(){
     if (!d.corner){
       g.x = Math.max(lo, Math.min(o.x + dx, hi - o.w));
       g.y = Math.max(lo, Math.min(o.y + dy, hi - o.h));
+    } else if (d.corner.length === 1) {
+      // Edge handle (n, s, e, w): move that edge, preserving aspect if locked.
+      if (d.corner === "e" || d.corner === "w"){
+        const right = d.corner === "e", ax = right ? o.x : o.x + o.w;
+        const mx = Math.max(lo, Math.min(hi, (right ? o.x + o.w : o.x) + dx));
+        let w = Math.max(0.03, Math.abs(mx - ax)), h = k ? w / k : o.h;
+        const maxW = right ? hi - ax : ax - lo;
+        const f = Math.min(1, maxW / w, k ? (hi - lo) / h : 1);
+        w *= f; h *= f;
+        g.w = w; g.h = h;
+        g.x = right ? ax : ax - w;
+        if (k) g.y = Math.max(lo, Math.min(o.y + (o.h - h) / 2, hi - h));
+      } else {
+        const bottom = d.corner === "s", ay = bottom ? o.y : o.y + o.h;
+        const my = Math.max(lo, Math.min(hi, (bottom ? o.y + o.h : o.y) + dy));
+        let h = Math.max(0.03, Math.abs(my - ay)), w = k ? h * k : o.w;
+        const maxH = bottom ? hi - ay : ay - lo;
+        const f = Math.min(1, maxH / h, k ? (hi - lo) / w : 1);
+        w *= f; h *= f;
+        g.w = w; g.h = h;
+        g.y = bottom ? ay : ay - h;
+        if (k) g.x = Math.max(lo, Math.min(o.x + (o.w - w) / 2, hi - w));
+      }
     } else {
       // The opposite corner stays put; the dragged one follows the mouse.
       const right = d.corner.includes("e"), bottom = d.corner.includes("s");
@@ -1306,17 +1403,158 @@ function cropInit(){
   window.addEventListener("resize", () => { if (CROP.on) cropLayout(); });
 }
 
-// ---------- saved edits, one photo at a time ----------
-// "Remember" keeps the sliders of the photo you are looking at in this
-// browser. Batch export can then either use one look for all, or keep each
-// photo's own remembered settings.
+// ---------- saved edits & snapshots (FoveonLab_Edits.json) ----------
+const EDITS = {};
+let CLIPBOARD_LOOK = null;
+const STAGE_BGS = ["bg-black", "bg-dark", "bg-mid", "bg-light"];
+
+function applyBackdrop(cls){
+  const cur = STAGE_BGS.includes(cls) ? cls : store.get("stageBg", "bg-black");
+  const st = $("#stage");
+  STAGE_BGS.forEach(c => st.classList.remove(c));
+  st.classList.add(cur);
+  store.set("stageBg", cur);
+}
+function cycleBackdrop(){
+  const cur = store.get("stageBg", "bg-black");
+  applyBackdrop(STAGE_BGS[(STAGE_BGS.indexOf(cur) + 1) % STAGE_BGS.length]);
+}
+
+async function loadEdits(){
+  try {
+    const r = await fetch("/api/edits");
+    if (!r.ok) return;
+    const d = await r.json();
+    for (const k of Object.keys(EDITS)) delete EDITS[k];
+    Object.assign(EDITS, d || {});
+    paintEditedBadges();
+    paintSnapshots();
+  } catch {}
+}
+function paintEditedBadges(){
+  document.querySelectorAll(".ph").forEach(el => {
+    el.classList.toggle("edited", hasSavedEdit(el.dataset.id));
+  });
+}
 function savedEdit(id){
+  if (EDITS[id]?.hasEdit) return {preset: EDITS[id].preset || "", params: EDITS[id].params};
   try { const v = localStorage.getItem("fl.edit." + id); return v ? JSON.parse(v) : null; } catch { return null; }
 }
-function savePhotoEdits(){
+async function savePhotoEdits(){
   if (!S.photo || !S.params) return;
-  store.set("edit." + S.photo.id, {params: {...S.params}});
-  toast("These settings are remembered for this photo. Batch export can keep them.", 5000);
+  const preset = current()?.id || "";
+  store.set("edit." + S.photo.id, {preset, params: {...S.params}});
+  try {
+    const r = await fetch("/api/edits", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({id: S.photo.id, action: "save", preset, params: S.params}),
+    });
+    if (r.ok) EDITS[S.photo.id] = await r.json();
+  } catch {}
+  paintEditedBadges();
+  toast("Saved to FoveonLab_Edits.json for this photo.", 3500);
 }
 function hasSavedEdit(id){ return !!savedEdit(id); }
+
+function paintSnapshots(){
+  const list = $("#snapList");
+  if (!list) return;
+  const snaps = (S.photo && EDITS[S.photo.id]?.snapshots) || [];
+  if (!snaps.length){ list.innerHTML = '<div class="src">No snapshots for this photo.</div>'; return; }
+  list.innerHTML = snaps.map((sn, i) => `<div class="snapRow" data-si="${i}"><span class="sname" title="${esc(sn.savedAt || "")}">${esc(sn.name)}</span><button class="sdel" data-del="${esc(sn.name)}" title="Delete snapshot">×</button></div>`).join("");
+  list.querySelectorAll(".snapRow").forEach(row => {
+    row.onclick = e => {
+      if (e.target.closest(".sdel")) return;
+      const sn = snaps[+row.dataset.si];
+      if (!sn) return;
+      histTick();
+      if (sn.preset){
+        const i = S.list.findIndex(p => p.id === sn.preset);
+        if (i >= 0){ S.idx = i; setPresetLabels(i); }
+      }
+      S.params = {...NEUTRAL, ...sn.params};
+      syncSliders(); renderBig();
+      toast(`Applied snapshot "${esc(sn.name)}"`, 2500);
+    };
+  });
+  list.querySelectorAll(".sdel").forEach(btn => {
+    btn.onclick = async e => {
+      e.stopPropagation();
+      const r = await fetch("/api/edits", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({id: S.photo.id, action: "snapshot_del", name: btn.dataset.del}),
+      });
+      if (r.ok){ EDITS[S.photo.id] = await r.json(); paintSnapshots(); }
+    };
+  });
+}
+async function addSnapshot(){
+  if (!S.photo || !S.params) return;
+  const inp = $("#snapName");
+  const name = (inp.value || "").trim() || `Snapshot ${((EDITS[S.photo.id]?.snapshots || []).length + 1)}`;
+  const r = await fetch("/api/edits", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({id: S.photo.id, action: "snapshot_add", name, preset: current()?.id || "", params: S.params}),
+  });
+  if (!r.ok){ toast("Could not save snapshot: " + esc(await r.text()), 4000); return; }
+  EDITS[S.photo.id] = await r.json();
+  inp.value = "";
+  paintSnapshots();
+  toast(`Saved snapshot "${esc(name)}"`, 2500);
+}
+
+function copyLook(){
+  if (!S.params) return;
+  CLIPBOARD_LOOK = {preset: current()?.id || "", params: {...S.params}};
+  const pb = $("#pasteLook"); if (pb) pb.disabled = false;
+  toast("Look settings copied.", 2200);
+}
+function pasteLook(){
+  if (!CLIPBOARD_LOOK || !S.photo) return;
+  histTick();
+  if (CLIPBOARD_LOOK.preset){
+    const i = S.list.findIndex(p => p.id === CLIPBOARD_LOOK.preset);
+    if (i >= 0){ S.idx = i; setPresetLabels(i); }
+  }
+  S.params = {...NEUTRAL, ...CLIPBOARD_LOOK.params};
+  syncSliders(); renderBig();
+  toast("Look settings pasted.", 2200);
+}
+
+// ---------- WB Eyedropper ----------
+let WB_PICK = false;
+function toggleWBPick(force){
+  WB_PICK = force !== undefined ? force : !WB_PICK;
+  $("#stage").classList.toggle("wbpick", WB_PICK);
+  $("#wbPick")?.classList.toggle("on", WB_PICK);
+  if (WB_PICK) toast("Click a neutral grey area on the photo to set white balance.", 3500);
+}
+function pickWBAt(e){
+  if (!WB_PICK || !SCOPE_BUF || !S.params) return false;
+  const b = shown(), r = b.getBoundingClientRect();
+  if (!r.width || !r.height || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return false;
+  const x = Math.min(SCOPE_BUF.w - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * SCOPE_BUF.w)));
+  const y = Math.min(SCOPE_BUF.h - 1, Math.max(0, Math.floor((e.clientY - r.top) / r.height * SCOPE_BUF.h)));
+  // Average a 5x5 patch around the click for noise resistance.
+  let sr = 0, sg = 0, sb = 0, cnt = 0;
+  for (let dy = -2; dy <= 2; dy++){
+    const yy = Math.max(0, Math.min(SCOPE_BUF.h - 1, y + dy));
+    for (let dx = -2; dx <= 2; dx++){
+      const xx = Math.max(0, Math.min(SCOPE_BUF.w - 1, x + dx));
+      const o = (yy * SCOPE_BUF.w + xx) * 4;
+      sr += SCOPE_BUF.px[o]; sg += SCOPE_BUF.px[o+1]; sb += SCOPE_BUF.px[o+2]; cnt++;
+    }
+  }
+  const srgbDec = v => { const u = Math.max(1e-4, v / 255); return u <= 0.04045 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4); };
+  const lr = srgbDec(sr / cnt), lg = srgbDec(sg / cnt), lb = srgbDec(sb / cnt);
+  // Inverse of wbGains: log2(r/b) = 1.1*temp, log2(sqrt(r*b)/g) = 0.6*tint.
+  const dTemp = -Math.log2(lr / lb) / 1.1;
+  const dTint = -Math.log2(Math.sqrt(lr * lb) / lg) / 0.6;
+  S.params.wbTemp = Math.max(-1, Math.min(1, +((S.params.wbTemp || 0) + dTemp).toFixed(2)));
+  S.params.wbTint = Math.max(-1, Math.min(1, +((S.params.wbTint || 0) + dTint).toFixed(2)));
+  toggleWBPick(false);
+  syncSliders(); renderBig();
+  toast(`White balance set (Temp ${S.params.wbTemp > 0 ? "+" : ""}${S.params.wbTemp}, Tint ${S.params.wbTint > 0 ? "+" : ""}${S.params.wbTint}).`, 2600);
+  return true;
+}
 

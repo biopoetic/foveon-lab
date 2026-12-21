@@ -176,6 +176,16 @@ func validateLookParams(p preset.Params, nested bool) error {
 		{"gndAngle", p.GNDAngle, -180, 180},
 		{"gndPos", p.GNDPos, -1, 1},
 		{"gndSoft", p.GNDSoft, 0, 1},
+		{"wbTemp", p.WBTemp, -1, 1},
+		{"wbTint", p.WBTint, -1, 1},
+		{"bloom", p.Bloom, 0, 1},
+		{"splitShadowHue", p.SplitShadowHue, 0, 360},
+		{"splitShadowSat", p.SplitShadowSat, 0, 1},
+		{"splitHighHue", p.SplitHighHue, 0, 360},
+		{"splitHighSat", p.SplitHighSat, 0, 1},
+		{"splitBalance", p.SplitBalance, -1, 1},
+		{"vignetteAmount", p.VignetteAmount, -1, 1},
+		{"vignetteMid", p.VignetteMid, 0, 1},
 	} {
 		if err := finite(c.name, c.v, c.lo, c.hi); err != nil {
 			return err

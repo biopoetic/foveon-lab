@@ -19,6 +19,7 @@ import (
 // can't see neighbours), and Sharpness is left out.
 func WriteCube(w io.Writer, title string, p preset.Params, n int) error {
 	op := newPixOp(p, Compensation{SatFactor: 1})
+	gr := newGrading(&Base{Linear: &Linear{W: 1, H: 1, Scale: 1}}, p, false)
 	bw := bufio.NewWriter(w)
 	title = strings.NewReplacer(`"`, "'", "\n", " ", "\r", " ").Replace(title)
 	fmt.Fprintf(bw, "TITLE \"%s\"\n# Made by Foveon Lab from an SPP preset: apply it to a neutral sRGB rendering.\n", title)
@@ -29,8 +30,10 @@ func WriteCube(w io.Writer, title string, p preset.Params, n int) error {
 		for gi := 0; gi < n; gi++ {
 			for ri := 0; ri < n; ri++ {
 				r, g, b := dec(float32(ri)*step), dec(float32(gi)*step), dec(float32(bi)*step)
+				r, g, b = gr.applyWB(r, g, b)
 				Y := 0.2126*r + 0.7152*g + 0.0722*b
 				ro, gO, bo := op.apply(r, g, b, enc(Y), 0, 0) // a LUT has no surroundings
+				ro, gO, bo = gr.applySplit(ro, gO, bo)
 				fmt.Fprintf(bw, "%.6f %.6f %.6f\n", clamp01(enc(ro)), clamp01(enc(gO)), clamp01(enc(bo)))
 			}
 		}

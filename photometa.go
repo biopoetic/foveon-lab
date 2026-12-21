@@ -73,7 +73,22 @@ func loadMetaCache() *metaCache {
 
 // lastScanCache reports the last scan's cache hits and misses, for the
 // timing test.
-var lastScanCache string
+var (
+	lastScanCacheMu sync.Mutex
+	lastScanCache   string
+)
+
+func setLastScanCache(s string) {
+	lastScanCacheMu.Lock()
+	lastScanCache = s
+	lastScanCacheMu.Unlock()
+}
+
+func getLastScanCache() string {
+	lastScanCacheMu.Lock()
+	defer lastScanCacheMu.Unlock()
+	return lastScanCache
+}
 
 // statKey is the validation key: a file whose size or modification time
 // changed is read afresh.

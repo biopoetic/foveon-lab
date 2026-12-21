@@ -20,6 +20,7 @@ import (
 	"image"
 	"image/draw"
 	"image/jpeg"
+	"image/png"
 	"io/fs"
 	"log"
 	"math"
@@ -27,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -35,6 +37,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/biopoetic/foveon-lab/agent"
@@ -197,7 +200,7 @@ func scanPhotos(roots []string, all bool) []*Photo {
 	}
 	close(jobs)
 	wg.Wait()
-	lastScanCache = fmt.Sprintf("%d hits, %d misses", mc.hits, mc.misses)
+	setLastScanCache(fmt.Sprintf("%d hits, %d misses", mc.hits, mc.misses))
 	mc.save()
 	kept := out[:0]
 	for i, ph := range out {
@@ -448,6 +451,17 @@ type server struct {
 	// starts while a render is waiting (the picture always wins).
 	prefetchGen  atomic.Uint64
 	renderActive atomic.Int64
+	renderMu     sync.Mutex
+	renderWake   chan struct{}
+}
+
+func (s *server) notifyRenderWaiters() {
+	s.renderMu.Lock()
+	if s.renderWake != nil {
+		close(s.renderWake)
+		s.renderWake = nil
+	}
+	s.renderMu.Unlock()
 }
 
 func (s *server) loadPresets() {
@@ -1009,22 +1023,23 @@ func (s *server) negAuto(ph *Photo, p preset.Params) (ev, key float64, ok bool) 
 		mode = "rawlayers:" + lf
 	}
 	k := ph.ID + "|" + mode
-	if v, hit := negKeys.Load(k); hit {
-		key = v.(float64)
-	} else {
+	v, err := negKeys.get(k, func() (any, error) {
 		l, err := s.sourceAs(ph, mode)
 		if err != nil {
-			return 0, 0, false
+			return nil, err
 		}
-		key = render.FrameLogKey(l)
-		negKeys.Store(k, key)
+		return render.FrameLogKey(l), nil
+	})
+	if err != nil {
+		return 0, 0, false
 	}
+	key = v.(float64)
 	return render.NegAutoEV(key), key, true
 }
 
-// negKeys holds each photo's frame key by source (negAuto): one number per
-// photo, kept apart from the source cache so it never evicts a picture.
-var negKeys sync.Map
+// negKeys holds each photo's frame key by source (negAuto): bounded LRU kept
+// apart from the source cache so it never evicts a picture or grows unbounded.
+var negKeys = newLRU(512)
 
 // scanLevels is the lab scanner's per-frame levels for p's colour negative
 // scan on ph (render.FrameScanLevels), measured once per photo, film and
@@ -1042,22 +1057,22 @@ func (s *server) scanLevels(ph *Photo, p preset.Params) *render.ScanLevels {
 		mode = "rawlayers:" + lf
 	}
 	k := ph.ID + "|" + mode + "|" + p.Film + "|" + strconv.FormatFloat(p.Push, 'g', -1, 64)
-	if v, hit := scanLevelsCache.Load(k); hit {
-		return v.(scanLevelsEntry).lv
-	}
-	l, err := s.sourceAs(ph, mode)
+	v, err := scanLevelsCache.get(k, func() (any, error) {
+		l, err := s.sourceAs(ph, mode)
+		if err != nil {
+			return nil, err
+		}
+		return scanLevelsEntry{lv: render.FrameScanLevels(l, p.Film, p.Push)}, nil
+	})
 	if err != nil {
 		return nil
 	}
-	ent := scanLevelsEntry{lv: render.FrameScanLevels(l, p.Film, p.Push)}
-	scanLevelsCache.Store(k, ent)
-	return ent.lv
+	return v.(scanLevelsEntry).lv
 }
 
 // scanLevelsCache holds each photo's scanner levels by source, film and
-// push (scanLevels); like negKeys it is kept apart from the source cache so
-// it never evicts a picture.
-var scanLevelsCache sync.Map
+// push (scanLevels); bounded LRU kept apart from the source cache.
+var scanLevelsCache = newLRU(512)
 
 type scanLevelsEntry struct{ lv *render.ScanLevels }
 
@@ -1095,6 +1110,7 @@ func (s *server) handleGPURecipe(w http.ResponseWriter, r *http.Request) {
 func (s *server) handlePrefetch(w http.ResponseWriter, r *http.Request) {
 	ids := strings.Split(r.URL.Query().Get("ids"), ",")
 	gen := s.prefetchGen.Add(1)
+	s.notifyRenderWaiters()
 	w.WriteHeader(http.StatusNoContent)
 	go func() {
 		for _, id := range ids {
@@ -1107,10 +1123,21 @@ func (s *server) handlePrefetch(w http.ResponseWriter, r *http.Request) {
 			// dropping the prefetch: the click must never queue behind this
 			// work, but it is exactly when the wait is wanted.
 			for s.renderActive.Load() > 0 {
+				s.renderMu.Lock()
+				if s.renderActive.Load() == 0 {
+					s.renderMu.Unlock()
+					break
+				}
 				if s.prefetchGen.Load() != gen || s.cullActive.Load() {
+					s.renderMu.Unlock()
 					return
 				}
-				time.Sleep(50 * time.Millisecond)
+				if s.renderWake == nil {
+					s.renderWake = make(chan struct{})
+				}
+				ch := s.renderWake
+				s.renderMu.Unlock()
+				<-ch
 			}
 			ph := s.lookup(id)
 			if ph == nil || ph.Unsupported != "" {
@@ -1148,7 +1175,11 @@ func (s *server) prefetchBase(ph *Photo) (*render.Base, error) {
 func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	s.renderActive.Add(1)
-	defer s.renderActive.Add(-1)
+	defer func() {
+		if s.renderActive.Add(-1) == 0 {
+			s.notifyRenderWaiters()
+		}
+	}()
 	tWait := time.Now()
 	s.sem <- struct{}{}
 	defer func() { <-s.sem }()
@@ -1435,6 +1466,8 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 		// Destination: a chosen folder; empty means next to each photo in a
 		// "foveon-lab" folder.
 		Destination string `json:"destination"`
+		Quality     int    `json:"quality"` // JPEG quality 50..100 (0 = default 95)
+		MaxEdge     int    `json:"maxEdge"` // optional long-edge downscale in px (0 = full size)
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpErr(w, 400, err)
@@ -1474,7 +1507,7 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 		s.exportDNG(w, ph, dir, stem, p, label, req.Denoise)
 		return
 	}
-	path, err := s.exportImage(ph, p, label, req.Comp, req.Format, req.Denoise, req.Space, dir)
+	path, err := s.exportImageOptsCtx(r.Context(), ph, p, label, req.Comp, req.Format, req.Denoise, req.Space, dir, exportOpts{Quality: req.Quality, MaxEdge: req.MaxEdge})
 	if err != nil {
 		httpErr(w, 500, err)
 		return
@@ -1495,8 +1528,13 @@ func rawExportColor(dn *int) string {
 	return "sRGB-dn" + strconv.Itoa(*dn)
 }
 
+type exportOpts struct {
+	Quality int // JPEG quality 50..100; 0 -> 95
+	MaxEdge int // optional long-edge downscale; 0 -> full size
+}
+
 func (s *server) exportImage(ph *Photo, p preset.Params, label string, comp bool, format string, denoise *int, space, destDir string) (string, error) {
-	return s.exportImageCtx(context.Background(), ph, p, label, comp, format, denoise, space, destDir)
+	return s.exportImageOptsCtx(context.Background(), ph, p, label, comp, format, denoise, space, destDir, exportOpts{})
 }
 
 // exportImageCtx is exportImage with a cancellation context: the batch stops a
@@ -1504,6 +1542,10 @@ func (s *server) exportImage(ph *Photo, p preset.Params, label string, comp bool
 // gets its final name (the bytes go to a temporary file, renamed only after
 // the encoder has closed it).
 func (s *server) exportImageCtx(ctx context.Context, ph *Photo, p preset.Params, label string, comp bool, format string, denoise *int, space, destDir string) (string, error) {
+	return s.exportImageOptsCtx(ctx, ph, p, label, comp, format, denoise, space, destDir, exportOpts{})
+}
+
+func (s *server) exportImageOptsCtx(ctx context.Context, ph *Photo, p preset.Params, label string, comp bool, format string, denoise *int, space, destDir string, opts exportOpts) (string, error) {
 	cs, ok := render.ColourSpaceByID(space)
 	if !ok {
 		return "", errors.New("unknown colour space " + space)
@@ -1552,7 +1594,15 @@ func (s *server) exportImageCtx(ctx context.Context, ph *Photo, p preset.Params,
 	if os.Getenv("FOVEON_EXPORT_GC") != "0" {
 		runtime.GC()
 	}
-	base := render.NewBase(render.ApplyGeometry(src, geometryOf(ph)))
+	geom := render.ApplyGeometry(src, geometryOf(ph))
+	if opts.MaxEdge > 0 && format != "dng" {
+		longEdge := max(geom.W, geom.H)
+		if longEdge > opts.MaxEdge {
+			tw := max(1, int(math.Round(float64(geom.W)*float64(opts.MaxEdge)/float64(longEdge))))
+			geom = geom.Downscale(tw)
+		}
+	}
+	base := render.NewBase(geom)
 	if err := waiting(); err != nil {
 		return "", err
 	}
@@ -1561,6 +1611,8 @@ func (s *server) exportImageCtx(ctx context.Context, ph *Photo, p preset.Params,
 	switch format {
 	case "tiff":
 		ext = ".tif"
+	case "png":
+		ext = ".png"
 	case "dng":
 		ext = ".dng"
 	}
@@ -1583,6 +1635,19 @@ func (s *server) exportImageCtx(ctx context.Context, ph *Photo, p preset.Params,
 		lap("render")
 		render.ConvertFromSRGB(img, cs)
 		err = render.WriteTIFF16ICC(f, img, cs.ICC())
+		lap("encode+write")
+	case "png":
+		var img image.Image
+		if cs.ID == "srgb" {
+			img = render.Render(base, p, c)
+		} else {
+			img16 := render.Render16(base, p, c)
+			render.ConvertFromSRGB(img16, cs)
+			img = render.To8(img16)
+		}
+		lap("render")
+		base, src = nil, nil
+		err = png.Encode(f, img)
 		lap("encode+write")
 	case "dng":
 		make_, model := "SIGMA", ph.Camera
@@ -1610,8 +1675,16 @@ func (s *server) exportImageCtx(ctx context.Context, ph *Photo, p preset.Params,
 		if os.Getenv("FOVEON_EXPORT_GC") != "0" {
 			runtime.GC()
 		}
+		q := opts.Quality
+		if q <= 0 {
+			q = 95
+		} else if q < 50 {
+			q = 50
+		} else if q > 100 {
+			q = 100
+		}
 		var buf bytes.Buffer
-		if err = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 95}); err == nil {
+		if err = jpeg.Encode(&buf, img, &jpeg.Options{Quality: q}); err == nil {
 			lap("encode")
 			if err = waiting(); err == nil {
 				_, err = f.Write(render.JPEGWithICC(buf.Bytes(), cs.ICC()))
@@ -2194,7 +2267,10 @@ func main() {
 	s.rawState, s.rawQueue, s.rawQueueLow = map[string]string{}, make(chan *Photo, 256), make(chan *Photo, 256)
 	s.rawBusy = map[string]bool{}
 	s.accurate.Store(cfg.Accurate == nil || *cfg.Accurate)
-	go s.rawWorker()
+	rawWorkers := max(1, min(2, runtime.NumCPU()/4))
+	for i := 0; i < rawWorkers; i++ {
+		go s.rawWorker()
+	}
 	s.ai.cfg = agent.Config{BaseURL: *aiBase, Model: *aiModel, APIKey: os.Getenv(*aiKeyEnv), MaxSteps: 12}
 	s.ai.keyEnv = *aiKeyEnv
 	if s.ai.cfg.APIKey != "" {
@@ -2215,6 +2291,7 @@ func main() {
 	mux.HandleFunc("/api/photos", s.handlePhotos)
 	mux.HandleFunc("/api/favorite", s.handleFavorite)
 	mux.HandleFunc("/api/cull", s.handleCull)
+	mux.HandleFunc("/api/edits", s.handleEdits)
 	mux.HandleFunc("/api/cullmode", s.handleCullMode)
 	mux.HandleFunc("/api/cullimg", s.handleCullImg)
 	mux.HandleFunc("/api/delete", s.handleDelete)
@@ -2255,6 +2332,7 @@ func main() {
 		w.Write(b)
 	})
 	mux.HandleFunc("/api/export", s.handleExport)
+	mux.HandleFunc("/api/xmp", s.handleXMP)
 	mux.HandleFunc("/api/publish", s.handlePublish)
 	mux.HandleFunc("/api/publish/sites", s.handlePublishSites)
 	mux.HandleFunc("/api/films", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, render.Films()) })
@@ -2284,9 +2362,25 @@ func main() {
 	}
 	upd.restart = func() { relaunch(ln, upd.inst) }
 	go upd.loop()
-	err = http.Serve(ln, sameOrigin(mux))
+	srv := &http.Server{
+		Handler:           sameOrigin(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSig()
+	go func() {
+		<-sigCtx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+	}()
+	err = srv.Serve(ln)
 	if restarting.Load() {
 		select {} // relaunch closed the listener and exits the process
+	}
+	if errors.Is(err, http.ErrServerClosed) && sigCtx.Err() != nil {
+		return
 	}
 	log.Fatal(err)
 }
