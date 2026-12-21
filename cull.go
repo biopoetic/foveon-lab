@@ -124,6 +124,8 @@ func applyCullSidecars(photos []*Photo, favorites map[string]bool) {
 		}
 		if ok {
 			p.Rating, p.Reject = d.Rating, d.Reject
+		} else if xr, xrej, xok := readXMPRating(p.path); xok {
+			p.Rating, p.Reject = xr, xrej
 		} else if favorites[p.path] {
 			p.Rating = 5
 		}

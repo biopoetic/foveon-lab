@@ -57,4 +57,23 @@ func TestXMPSidecarExport(t *testing.T) {
 	if !strings.Contains(string(b2), `xmp:Rating="-1"`) {
 		t.Fatalf("expected rejected rating -1 in XMP2:\n%s", b2)
 	}
+
+	// Reading back XMP sidecars via applyCullSidecars (no FoveonLab_Cull.json yet).
+	q1 := &Photo{ID: "p1", Name: "SDIM0010.X3F", path: img1}
+	q2 := &Photo{ID: "p2", Name: "SDIM0011.X3F", path: img2}
+	applyCullSidecars([]*Photo{q1, q2}, nil)
+	if q1.Rating != 5 || q1.Reject || !q1.Favorite {
+		t.Fatalf("q1 from XMP: rating=%d reject=%v fav=%v", q1.Rating, q1.Reject, q1.Favorite)
+	}
+	if !q2.Reject || q2.Rating != 0 {
+		t.Fatalf("q2 from XMP: rating=%d reject=%v", q2.Rating, q2.Reject)
+	}
+
+	// Element-form <xmp:Rating>3</xmp:Rating> also supported.
+	img3 := filepath.Join(dir, "SDIM0012.X3F")
+	_ = os.WriteFile(img3, []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "SDIM0012.xmp"), []byte(`<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/"><xmp:Rating>3</xmp:Rating></rdf:Description></rdf:RDF></x:xmpmeta>`), 0o644)
+	if r, rej, ok := readXMPRating(img3); !ok || rej || r != 3 {
+		t.Fatalf("element XMP rating: r=%d rej=%v ok=%v", r, rej, ok)
+	}
 }

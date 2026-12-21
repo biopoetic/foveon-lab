@@ -74,6 +74,18 @@ func (c *CurvePoints) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// HSLAdjust holds 8-band per-hue Hue, Saturation and Luminance adjustments
+// (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta), each in [-1, 1].
+// Fixed-size arrays keep Params comparable with ==.
+type HSLAdjust struct {
+	H [8]float64 `json:"h,omitzero"`
+	S [8]float64 `json:"s,omitzero"`
+	L [8]float64 `json:"l,omitzero"`
+}
+
+// IsZero reports whether all 24 HSL sliders are zero.
+func (a HSLAdjust) IsZero() bool { return a == (HSLAdjust{}) }
+
 // Params are the SPP adjustment values the preview emulates.
 type Params struct {
 	Exposure   float64 `json:"exposure"`
@@ -248,6 +260,8 @@ type Params struct {
 	CurveR CurvePoints `json:"curveR,omitzero"`
 	CurveG CurvePoints `json:"curveG,omitzero"`
 	CurveB CurvePoints `json:"curveB,omitzero"`
+	// 8-band HSL Colour Editor (Red/Orange/Yellow/Green/Aqua/Blue/Purple/Magenta).
+	HSL HSLAdjust `json:"hsl,omitzero"`
 	// SPPFallback (Foveon Lab only; not in SPP's XML) is the mode's SPP
 	// slider bundle, as above. Nil for an ordinary preset.
 	SPPFallback *Params `json:"sppFallback,omitempty"`

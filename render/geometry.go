@@ -10,17 +10,23 @@ import "math"
 // of the rotated canvas (same size as the image, rotated about its centre).
 // The zero value means "uncropped, not rotated".
 type Geometry struct {
-	Turn  int     `json:"turn,omitempty"`
-	Angle float64 `json:"angle"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
-	W     float64 `json:"w"`
-	H     float64 `json:"h"`
+	Turn   int     `json:"turn,omitempty"`
+	Angle  float64 `json:"angle"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	W      float64 `json:"w"`
+	H      float64 `json:"h"`
+	FlipH  bool    `json:"flipH,omitempty"`
+	FlipV  bool    `json:"flipV,omitempty"`
+	PerspV float64 `json:"perspV,omitempty"`
+	PerspH float64 `json:"perspH,omitempty"`
 }
 
 // IsZero reports whether g changes nothing.
 func (g Geometry) IsZero() bool {
-	return g.Turn%4 == 0 && math.Abs(g.Angle) < 1e-6 && (g.W == 0 || g.H == 0 || (g.X == 0 && g.Y == 0 && g.W == 1 && g.H == 1))
+	return g.Turn%4 == 0 && !g.FlipH && !g.FlipV &&
+		math.Abs(g.Angle) < 1e-6 && math.Abs(g.PerspV) < 1e-6 && math.Abs(g.PerspH) < 1e-6 &&
+		(g.W == 0 || g.H == 0 || (g.X == 0 && g.Y == 0 && g.W == 1 && g.H == 1))
 }
 
 // InscribedScale is the largest s such that a centred s·w × s·h rectangle
@@ -121,7 +127,8 @@ func ApplyGeometry(l *Linear, g Geometry) *Linear {
 	if l.MonoLayers != nil {
 		out.MonoLayers = make([]float32, ow*oh*3)
 	}
-	if g.Angle == 0 {
+	hasPersp := math.Abs(g.PerspV) > 1e-6 || math.Abs(g.PerspH) > 1e-6
+	if g.Angle == 0 && !g.FlipH && !g.FlipV && !hasPersp {
 		out.OriginX, out.OriginY = l.OriginX+int(math.Round(g.X*W)), l.OriginY+int(math.Round(g.Y*H))
 		fw, fh := l.fullSize()
 		out.FullW, out.FullH = int(math.Round(fw)), int(math.Round(fh))
@@ -130,12 +137,29 @@ func ApplyGeometry(l *Linear, g Geometry) *Linear {
 	c, s := math.Cos(t), math.Sin(t)
 	cx, cy := W/2, H/2
 	x0, y0 := g.X*W, g.Y*H
-	useBicubic := math.Abs(g.Angle) > 1e-6
+	useBicubic := math.Abs(g.Angle) > 1e-6 || hasPersp
+	perspScale := 1.0 / (1.0 + math.Abs(g.PerspV) + math.Abs(g.PerspH))
 	parallelRows(oh, func(r0, r1 int) {
 		for v := r0; v < r1; v++ {
 			for u := 0; u < ow; u++ {
-				// Canvas point → source point (rotate back about the centre).
+				// Canvas point → source point (flip, keystone, then rotate back about the centre).
 				px, py := x0+float64(u)+0.5-cx, y0+float64(v)+0.5-cy
+				if g.FlipH {
+					px = -px
+				}
+				if g.FlipV {
+					py = -py
+				}
+				if hasPersp {
+					nx := (px / cx) * perspScale
+					ny := (py / cy) * perspScale
+					denom := 1.0 + g.PerspV*ny + g.PerspH*nx
+					if denom < 0.2 {
+						denom = 0.2
+					}
+					px = (nx / denom) * cx
+					py = (ny / denom) * cy
+				}
 				sx := c*px - s*py + cx - 0.5
 				sy := s*px + c*py + cy - 0.5
 				sx = math.Max(0, math.Min(W-1, sx))

@@ -65,6 +65,7 @@
         <option value="name">Name</option>
         <option value="rating">Rating</option>
       </select>
+      <button id="rescanBtn" title="Rescan photo folders for new files &amp; XMP ratings" style="padding:3px 7px">⟳</button>
     </div>
     <div id="photoList"></div>
   </aside>
@@ -353,6 +354,18 @@
               <div class="wheelBox"><span>SHADOWS</span><canvas id="wheelShadow" width="112" height="112" title="Drag to tint shadows · double-click to reset"></canvas></div>
               <div class="wheelBox"><span>HIGHLIGHTS</span><canvas id="wheelHigh" width="112" height="112" title="Drag to tint highlights · double-click to reset"></canvas></div>
             </div>
+            <div class="hslBay" id="hslBay">
+              <div class="hslHead">
+                <span class="subh" style="margin:0;border:0;padding:0">8-Band HSL Colour Editor</span>
+                <span class="spacer"></span>
+                <button class="cPre" id="hslResetBand" title="Reset active colour band">Band ↺</button>
+                <button class="cPre" id="hslResetAll" title="Reset all 8 HSL bands">All ↺</button>
+              </div>
+              <div class="hslBands" id="hslBands"></div>
+              <div class="row"><div class="lab"><span>Hue</span><b id="hslHVal">0°</b></div><input type="range" id="hslH" min="-1" max="1" step="0.02" value="0"></div>
+              <div class="row"><div class="lab"><span>Saturation</span><b id="hslSVal">0%</b></div><input type="range" id="hslS" min="-1" max="1" step="0.02" value="0"></div>
+              <div class="row"><div class="lab"><span>Luminance</span><b id="hslLVal">0%</b></div><input type="range" id="hslL" min="-1" max="1" step="0.02" value="0"></div>
+            </div>
           </div>
         </div>
         <div class="grp" data-g="geometry" data-st="sensor"><div class="gh"><span class="chev">▾</span><span class="gt">Geometry</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
@@ -361,6 +374,17 @@
           <div class="lab"><span>Rotate (this photo)</span><b id="rotVal">0°</b></div>
           <input type="range" id="rot" min="-180" max="180" step="0.1" value="0">
           <div style="display:flex;gap:6px;margin-top:4px"><button id="rotL" style="flex:1">⟲ 90°</button><button id="rotR" style="flex:1">⟳ 90°</button><button id="rot0" style="flex:1">0°</button></div>
+        </div>
+        <div class="row" title="Mirror this photo horizontally or vertically (saved per photo).">
+          <div style="display:flex;gap:6px"><button id="flipH" style="flex:1">⇄ Flip H</button><button id="flipV" style="flex:1">⇅ Flip V</button></div>
+        </div>
+        <div class="row" title="Vertical perspective / keystone correction (straightens converging verticals on architecture). Double-click = 0.">
+          <div class="lab"><span>Keystone V (vertical)</span><b id="perspVVal">0</b></div>
+          <input type="range" id="perspV" min="-0.5" max="0.5" step="0.01" value="0">
+        </div>
+        <div class="row" title="Horizontal perspective / keystone correction (straightens angled facades). Double-click = 0.">
+          <div class="lab"><span>Keystone H (horizontal)</span><b id="perspHVal">0</b></div>
+          <input type="range" id="perspH" min="-0.5" max="0.5" step="0.01" value="0">
         </div>
           </div>
         </div>

@@ -591,6 +591,16 @@ function bind(){
   $("#photoSearch").oninput = applyCullFilters;
   $("#photoSort").onchange = () => { store.set("photoSort", $("#photoSort").value); renderPhotoList(); };
   $("#photoSort").value = store.get("photoSort", "folder");
+  $("#rescanBtn").onclick = async () => {
+    const b = $("#rescanBtn"); b.disabled = true;
+    try {
+      const r = await fetch("/api/rescan", {method: "POST"});
+      if (!r.ok){ toast("Rescan failed: " + esc(await r.text()), 4000); return; }
+      const d = await r.json();
+      await Promise.all([loadPhotos(), loadEdits()]);
+      toast(`Rescanned library: ${d.photoCount} photos.`, 2500);
+    } finally { b.disabled = false; b.blur(); }
+  };
   $("#tabLooks").onclick = () => { S.filmTab = false; drawGrid(); syncModeDeck(); };
   $("#tabFilm").onclick = () => { S.filmTab = true; drawGrid(); syncModeDeck(); };
   $("#modeLibrary").onclick = openLibraryView;
@@ -674,6 +684,7 @@ function bind(){
   cropInit();
   curveInit();
   wheelsInit();
+  hslInit();
   try { const v = localStorage.getItem("fl.nr"); if (v !== null) $("#nr").value = v; } catch {}
   $("#nr").onchange = e => { try { localStorage.setItem("fl.nr", e.target.value); } catch {} };
   $("#sppOpen").onclick = () => openInSPP(false);

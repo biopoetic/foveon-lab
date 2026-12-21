@@ -190,6 +190,8 @@ uniform int uGND;
 uniform float uGNDStops, uGNDCos, uGNDSin, uGNDCentre, uGNDSoft;
 uniform int uMode;
 uniform float uLocal[64];
+uniform bool uHSLOn;
+uniform float uHSLH[8], uHSLS[8], uHSLL[8];
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 // LUT rows (render/gpu.go): 0-1 pre x/c, 2-3 post x/c, 4-7 fill A/B/C/K,
 // 8 local-fill chroma, 9-11 WB curves, 12 WB taste tone, 13-15 mode curves, 16 mode taste tone.
@@ -282,6 +284,58 @@ float sampleCurve(int row, float v){
   float a = texelFetch(uCurveTex, ivec2(i, row), 0).r;
   float b = texelFetch(uCurveTex, ivec2(i + 1, row), 0).r;
   return a + (b - a) * (f - float(i));
+}
+vec3 rgbToHSL(vec3 c){
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+  float l = 0.5 * (mx + mn), d = mx - mn;
+  if (d < 1e-6) return vec3(0., 0., l);
+  float s = l > 0.5 ? d / (2. - mx - mn) : d / (mx + mn);
+  float h;
+  if (mx == c.r){ h = (c.g - c.b) / d + (c.g < c.b ? 6. : 0.); }
+  else if (mx == c.g){ h = (c.b - c.r) / d + 2.; }
+  else { h = (c.r - c.g) / d + 4.; }
+  return vec3(h * 60., s, l);
+}
+float hue2rgb(float p, float q, float t){
+  if (t < 0.) t += 1.; else if (t > 1.) t -= 1.;
+  if (t < 1./6.) return p + (q - p) * 6. * t;
+  if (t < 0.5) return q;
+  if (t < 2./3.) return p + (q - p) * (2./3. - t) * 6.;
+  return p;
+}
+vec3 hslToRGB(float h, float s, float l){
+  if (s <= 1e-6) return vec3(l);
+  h = mod(mod(h, 360.) + 360., 360.);
+  float hn = h / 360.;
+  float q = l < 0.5 ? l * (1. + s) : l + s - l * s;
+  float p = 2. * l - q;
+  return vec3(hue2rgb(p, q, hn + 1./3.), hue2rgb(p, q, hn), hue2rgb(p, q, hn - 1./3.));
+}
+vec3 applyHSL(vec3 c){
+  vec3 ec = vec3(enc(c.r), enc(c.g), enc(c.b));
+  vec3 hsl = rgbToHSL(ec);
+  if (hsl.y < 0.01) return c;
+  const float centers[8] = float[8](0., 30., 60., 120., 180., 240., 280., 320.);
+  float dh = 0., ds = 0., dl = 0.;
+  for (int i = 0; i < 8; i++){
+    int j = (i + 1) % 8;
+    float c0 = centers[i], c1 = centers[j];
+    float span = c1 - c0; if (span <= 0.) span += 360.;
+    float dist = hsl.x - c0; if (dist < 0.) dist += 360.;
+    if (dist >= 0. && dist <= span){
+      float t = dist / span;
+      dh = (1. - t) * uHSLH[i] + t * uHSLH[j];
+      ds = (1. - t) * uHSLS[i] + t * uHSLS[j];
+      dl = (1. - t) * uHSLL[i] + t * uHSLL[j];
+      break;
+    }
+  }
+  float sm = min(1., hsl.y * 8.);
+  float h2 = hsl.x + dh * 30. * sm;
+  float s2 = clamp(hsl.y * (1. + ds * sm), 0., 1.);
+  float l2 = clamp(hsl.z + dl * 0.25 * sm * min(hsl.z, 1. - hsl.z) * 4., 0., 1.);
+  vec3 nr = hslToRGB(h2, s2, l2);
+  return vec3(dec(nr.r), dec(nr.g), dec(nr.b));
 }
 void main(){
   ivec2 q = ivec2(gl_FragCoord.xy);            // image row q.y (row 0 = top)
@@ -409,6 +463,7 @@ void main(){
     ec = vec3(sampleCurve(1, ec.r), sampleCurve(2, ec.g), sampleCurve(3, ec.b));
     c = vec3(dec(ec.r), dec(ec.g), dec(ec.b));
   }
+  if (uHSLOn) c = applyHSL(c);
   if (uSplitOn){
     vec3 ec = vec3(enc(c.r), enc(c.g), enc(c.b));
     float sy = dot(LUMA, ec);
@@ -824,6 +879,12 @@ void main(){
     gl.uniform1i(u.uChromaCell, chObj ? r.chromaCell : 1);
     gl.uniform2i(u.uChromaSize, chObj ? chObj.cw : 1, chObj ? chObj.ch : 1);
     gl.uniform1i(u.uCurveOn, (r.curveLut && curveTex) ? 1 : 0);
+    gl.uniform1i(u.uHSLOn, r.hsl ? 1 : 0);
+    if (r.hsl){
+      gl.uniform1fv(u.uHSLH, r.hsl.h);
+      gl.uniform1fv(u.uHSLS, r.hsl.s);
+      gl.uniform1fv(u.uHSLL, r.hsl.l);
+    }
     gl.uniform1f(u.uHaloK, haloTex ? (r.haloK || 0) : 0);
     gl.uniform1f(u.uBloomK, haloTex ? (r.bloomK || 0) : 0);
     gl.uniform1i(u.uWBUser, r.wbGain ? 1 : 0);

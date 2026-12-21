@@ -209,6 +209,17 @@ func validateLookParams(p preset.Params, nested bool) error {
 			}
 		}
 	}
+	for i := 0; i < 8; i++ {
+		if err := finite("hsl.h", p.HSL.H[i], -1, 1); err != nil {
+			return err
+		}
+		if err := finite("hsl.s", p.HSL.S[i], -1, 1); err != nil {
+			return err
+		}
+		if err := finite("hsl.l", p.HSL.L[i], -1, 1); err != nil {
+			return err
+		}
+	}
 	if p.WhiteBalance < 0 || p.WhiteBalance > 7 {
 		return fmt.Errorf("whiteBalance is %d, want 0…7", p.WhiteBalance)
 	}

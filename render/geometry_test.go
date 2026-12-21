@@ -51,3 +51,37 @@ func TestInscribedScale(t *testing.T) {
 		t.Errorf("45 deg square: %v", s)
 	}
 }
+
+func TestGeometryFlipAndPerspective(t *testing.T) {
+	l := &Linear{W: 16, H: 12, Pix: make([]float32, 16*12*3)}
+	for y := 0; y < l.H; y++ {
+		for x := 0; x < l.W; x++ {
+			i := (y*l.W + x) * 3
+			l.Pix[i] = float32(x) / 15
+			l.Pix[i+1] = float32(y) / 11
+			l.Pix[i+2] = 0.5
+		}
+	}
+	fh := ApplyGeometry(l, Geometry{FlipH: true})
+	if math.Abs(float64(fh.Pix[0]-1.0)) > 1e-5 {
+		t.Fatalf("FlipH (0,0) R = %v, want 1.0", fh.Pix[0])
+	}
+	fv := ApplyGeometry(l, Geometry{FlipV: true})
+	if math.Abs(float64(fv.Pix[1]-1.0)) > 1e-5 {
+		t.Fatalf("FlipV (0,0) G = %v, want 1.0", fv.Pix[1])
+	}
+	// Uniform image under perspective keystone must stay uniform (no clamped black corners).
+	u := &Linear{W: 40, H: 30, Pix: make([]float32, 40*30*3)}
+	for i := range u.Pix {
+		u.Pix[i] = 0.4
+	}
+	pv := ApplyGeometry(u, Geometry{PerspV: 0.35, PerspH: -0.2})
+	for _, v := range pv.Pix {
+		if math.Abs(float64(v)-0.4) > 1e-5 {
+			t.Fatalf("perspective warped uniform pixel to %v", v)
+		}
+	}
+	if (Geometry{FlipH: true}).IsZero() || (Geometry{PerspV: 0.1}).IsZero() {
+		t.Fatal("FlipH/PerspV should not be IsZero")
+	}
+}

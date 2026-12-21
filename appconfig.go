@@ -202,6 +202,23 @@ func (s *server) handlePhotos(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.photos)
 }
 
+// handleRescan rescans the configured photo folders for new files and sidecars.
+func (s *server) handleRescan(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		httpErr(w, 405, errors.New("method not allowed"))
+		return
+	}
+	s.photoMu.RLock()
+	roots := append([]string(nil), s.photoRoots...)
+	all := s.allImages
+	s.photoMu.RUnlock()
+	s.setPhotos(roots, all)
+	s.photoMu.RLock()
+	n := len(s.photos)
+	s.photoMu.RUnlock()
+	writeJSON(w, map[string]any{"photoCount": n})
+}
+
 // handleFavorite stars or unstars a photo (POST {"id", "on"}). The star is
 // the cull's five-star rating (cull.go), so it is stored in the photo
 // folder's sidecar and mirrored into the app's config by path for older

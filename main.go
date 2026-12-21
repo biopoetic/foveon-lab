@@ -2296,6 +2296,7 @@ func main() {
 	sub, _ := fs.Sub(webFS, "web")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
 	mux.HandleFunc("/api/photos", s.handlePhotos)
+	mux.HandleFunc("/api/rescan", s.handleRescan)
 	mux.HandleFunc("/api/favorite", s.handleFavorite)
 	mux.HandleFunc("/api/cull", s.handleCull)
 	mux.HandleFunc("/api/edits", s.handleEdits)

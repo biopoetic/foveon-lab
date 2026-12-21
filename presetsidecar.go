@@ -76,6 +76,7 @@ func (e flSidecarEntry) apply(p *preset.Params) {
 	p.SplitHighHue, p.SplitHighSat, p.SplitBalance = e.Params.SplitHighHue, e.Params.SplitHighSat, e.Params.SplitBalance
 	p.VignetteAmount, p.VignetteMid = e.Params.VignetteAmount, e.Params.VignetteMid
 	p.CurveL, p.CurveR, p.CurveG, p.CurveB = e.Params.CurveL, e.Params.CurveR, e.Params.CurveG, e.Params.CurveB
+	p.HSL = e.Params.HSL
 }
 
 // flMerge is the preset.Source hook: a preset whose XML was written together

@@ -14,8 +14,8 @@ renders an X3F — for anyone building X3F tools — is in [How SPP works](docs/
 - **Other cameras' raw files (DNG)**: Bayer CFA or linear DNG, uncompressed or Deflate, LZW,
   PackBits or lossless-JPEG compressed, at 8–16 bits. The file's own `ColorMatrix1/2`,
   `ForwardMatrix1/2`, `AsShotNeutral`/`AsShotWhiteXY`, black/white levels and default crop/scale
-  take it to the same linear sRGB the film stage uses; a Malvar–He–Cutler 5×5 demosaic handles a
-  CFA. The film looks then run on it like any other source. There are no Foveon layers in a Bayer
+  take it to the same linear sRGB the film stage uses; a 2-pass directional Hamilton–Adams demosaic
+  handles a CFA. The film looks then run on it like any other source. There are no Foveon layers in a Bayer
   file, so the infrared looks and layer mixes are hidden, and a colour film's spectral layer map is
   fitted to a colourimetric sRGB response rather than to silicon: the UI says so plainly. CR2/CR3,
   NEF and ARW are not read yet.
@@ -29,12 +29,26 @@ renders an X3F — for anyone building X3F tools — is in [How SPP works](docs/
 - **Distinct looks:** many presets are near-copies (V2/V3 of one idea, SD1/SD15 twins). This renders
   them all on *your* photo, groups the ones you couldn't tell apart, and shows one tile per look
   (e.g. 184 SD1 presets → ~50 looks), with **+N similar** to open a group.
-- **Editor tools:** before/after **Split** (`S`, follow the mouse), an RGB histogram, the share of
-  clipped highlights / crushed shadows, and **Clipping** marks on the photo (`C`).
+- **Signal-Flow Darkroom Console & Pure Photo Solo mode:** five hardware-styled stations
+  (`1 Sensor` → `2 Glass` → `3 Film` → `4 Grade` → `5 Output`) with machined faders, circular optical
+  glass filter discs, a visual film cartridge rack with live GPU hover-preview, a Dichroic Y/M/C
+  enlarger head, and a multigrade `00–5` filter bank. Press `L` (or **⛶ Solo**) at any time to hide
+  all chrome and inspect the photograph edge-to-edge on a neutral dark ground; switch to the
+  **Library** contact sheet, **2-Up Compare**, or **Bottom Filmstrip** view from the top deck.
+- **Editor & Grading tools (100% WebGL2 GPU parity):** interactive **Tone Curve** (Master Luma +
+  R/G/B Fritsch–Carlson monotone cubic splines overlaid on the histogram), **8-Band HSL Colour
+  Editor** (Red–Magenta Hue/Saturation/Luminance), tactile **Shadow & Highlight Colour Wheels**,
+  **WB Temperature/Tint + Eyedropper**, **Optical Bloom**, **Colour Vignette**, **Flip H/V &
+  Perspective/Keystone Correction** (Catmull–Rom bicubic), draggable before/after **Split** (`S`),
+  persistent `\` original toggle, live **Histogram / Waveform / RGB Parade** + cursor RGB readout,
+  **Clipping** marks (`C`), **Copy/Paste look**, and folder-local `FoveonLab_Edits.json` with named
+  **Snapshots** & **History**.
 - **Save as preset** writes an SPP-importable XML (`FoveonLab_SD1.xml` / `FoveonLab_SD15.xml` in the
   presets folder; saving the same name replaces it instead of duplicating).
 - **Export** next to the photo, in a `foveon-lab/` folder:
-  - **JPEG** — full resolution, preset applied;
+  - **JPEG** — full resolution or resized (4K / 2048 / 1200 px), selectable quality (85–100%),
+    sRGB or Display P3 ICC profile, and pure-Go EXIF APP1 preservation;
+  - **PNG** — lossless PNG with the look applied;
   - **TIFF 16-bit** — full resolution, preset applied, no 8-bit rounding (Deflate-compressed RGB, no
     alpha) for further editing in Photoshop, Affinity, GIMP…;
   - **DNG (rendered)** — full-resolution 16-bit linear DNG of the finished look, in linear sRGB,
@@ -43,10 +57,13 @@ renders an X3F — for anyone building X3F tools — is in [How SPP works](docs/
   - **DNG (raw)** — the X3F's raw data as a DNG 1.4 with colour matrices, for Lightroom / Capture
     One / darktable (any Foveon body). A raw file can't carry the preset, so a **`.cube` LUT of the
     preset** is written next to it;
-  - **LUT (.cube)** — any preset or tuned look as a 33³ 3D LUT for darktable (*lut 3D*),
+  - **LUT (.cube)** — any preset or tuned look as a 17³, 33³ or 65³ 3D LUT for darktable (*lut 3D*),
     Photoshop (*Color Lookup*), Camera Raw / Lightroom (via a profile made in Camera Raw), DaVinci
     Resolve, Affinity… Apply it to a neutral rendering. It is the preview's own per-pixel maths
-    (within 0.5/255 of the preview); Fill Light becomes a global shadow lift and Sharpness is left out.
+    (within 0.5/255 of the preview); Fill Light becomes a global shadow lift and Sharpness is left out;
+  - **XMP sidecars** — export `<photo>.xmp` ratings, rejects and look metadata for Lightroom,
+    Capture One and darktable, and automatically import existing `.xmp` ratings/rejects on scan or
+    **⟳ Rescan**.
 - **Batch export:** one preset (or your tuned settings) on a whole folder or every photo, as JPEG,
   16-bit TIFF or DNG.
 - **For a website…** in the Export dialog makes a JPEG at Instagram/Facebook/Flickr/500px/Web size

@@ -92,6 +92,13 @@ type GPUMonoGrain struct {
 	Gain float32 `json:"gain,omitempty"`
 }
 
+// GPUHSL carries the 8-band HSL colour editor offsets for the GPU.
+type GPUHSL struct {
+	H [8]float32 `json:"h"`
+	S [8]float32 `json:"s"`
+	L [8]float32 `json:"l"`
+}
+
 // GPURecipe is a render's settings for the GPU (see web/gpu.js for the
 // order of the steps, which follows renderInto / pixOp.apply).
 type GPURecipe struct {
@@ -168,6 +175,7 @@ type GPURecipe struct {
 	VigAmt     float32     `json:"vigAmt,omitempty"`
 	VigMid     float32     `json:"vigMid,omitempty"`
 	CurveLUT   []float32   `json:"curveLut,omitempty"` // 4x256 floats (L, R, G, B) when any curve is active
+	HSL        *GPUHSL     `json:"hsl,omitempty"`      // 8-band HSL colour editor when non-zero
 	ChromaK    float32     `json:"chromaK,omitempty"`  // Colour blotches strength (0..1)
 	ChromaCell int         `json:"chromaCell,omitempty"`
 	// Density filters (render/density.go): NDGain is the neutral filter's
@@ -365,6 +373,9 @@ func NewGPURecipe(b *Base, p preset.Params, c Compensation) *GPURecipe {
 	}
 	if tc := newToneCurves(p); tc.on {
 		r.CurveLUT = tc.gpuPack()
+	}
+	if hsl := newHSLOp(p); hsl.on {
+		r.HSL = &GPUHSL{H: hsl.h, S: hsl.s, L: hsl.l}
 	}
 	if ct := chromaStrength(p.ChromaSmooth); ct > 0 {
 		sc := b.scale()

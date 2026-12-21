@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/biopoetic/foveon-lab/preset"
@@ -67,6 +69,57 @@ func buildXMP(ph *Photo, p preset.Params, presetName string) []byte {
 func xmpSidecarPath(photoPath string) string {
 	ext := filepath.Ext(photoPath)
 	return strings.TrimSuffix(photoPath, ext) + ".xmp"
+}
+
+// readXMPRating reads xmp:Rating from <photo-stem>.xmp if present (Lightroom,
+// Capture One, darktable, Adobe Bridge). -1 maps to reject, 1..5 to stars.
+func readXMPRating(photoPath string) (rating int, reject bool, ok bool) {
+	f, err := os.Open(xmpSidecarPath(photoPath))
+	if err != nil {
+		return 0, false, false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	if err != nil || len(data) == 0 {
+		return 0, false, false
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		se, isStart := tok.(xml.StartElement)
+		if !isStart {
+			continue
+		}
+		for _, a := range se.Attr {
+			if a.Name.Local == "Rating" {
+				if v, err := strconv.Atoi(strings.TrimSpace(a.Value)); err == nil {
+					if v == -1 {
+						return 0, true, true
+					}
+					if v >= 1 && v <= 5 {
+						return v, false, true
+					}
+				}
+			}
+		}
+		if se.Name.Local == "Rating" {
+			var txt string
+			if err := dec.DecodeElement(&txt, &se); err == nil {
+				if v, err := strconv.Atoi(strings.TrimSpace(txt)); err == nil {
+					if v == -1 {
+						return 0, true, true
+					}
+					if v >= 1 && v <= 5 {
+						return v, false, true
+					}
+				}
+			}
+		}
+	}
+	return 0, false, false
 }
 
 func (s *server) handleXMP(w http.ResponseWriter, r *http.Request) {

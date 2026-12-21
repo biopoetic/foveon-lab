@@ -9,7 +9,7 @@ const GROUPS = {
   detail: ["sharpness","sppDetail","chromaSmooth"],
   layer: ["layerBottom","layerMiddle","layerTop","filter"],
   film: ["grain","halation","bloom","filmWidth","film","developer","devTime","push","filter","paper","grade","ccY","ccM","ccC","printExp","dirCouplers","nd","ndMetered","gnd","gndAngle","gndPos","gndSoft"],
-  grading: ["curveL","curveR","curveG","curveB","splitShadowHue","splitShadowSat","splitHighHue","splitHighSat","splitBalance","vignetteAmount","vignetteMid"],
+  grading: ["curveL","curveR","curveG","curveB","hsl","splitShadowHue","splitShadowSat","splitHighHue","splitHighSat","splitBalance","vignetteAmount","vignetteMid"],
   geometry: [], snapshots: [], export: [], keys: [],
 };
 const GROUPS_CLOSED = new Set(store.get("groupsClosed", ["keys", "snapshots", "grading"]));
@@ -379,7 +379,7 @@ function buildSliders(){
   $("#gndSoft").oninput = () => { S.params.gndSoft = +$("#gndSoft").value; syncSliders(); scheduleRender(); };
   $("#gndAngle").onchange = $("#gndPos").onchange = $("#gndSoft").onchange = e => e.target.blur();
   document.querySelector('#panel .row[data-k="grain"]').title = GRAIN_TIPS;
-  document.querySelector('#panel .row[data-k="chromaSmooth"]').title = "Smooths the green and magenta patches a Foveon sensor shows at high ISO, without touching brightness or fine detail. 0 is off. It is Foveon Lab's own filter, not something Sigma Photo Pro does. While it is on, the preview is drawn on the CPU and follows the slider a little slower.";
+  document.querySelector('#panel .row[data-k="chromaSmooth"]').title = "Smooths the green and magenta patches a Foveon sensor shows at high ISO, without touching brightness or fine detail. 0 is off. Runs live on the GPU.";
   document.querySelector('#panel .row[data-k="sppDetail"]').title = "Sigma Photo Pro sharpens every raw development and gives no control over it. 100% is what SPP does; lower it for portraits, where the Merrill's micro-contrast reads as harsh; 0% is the development with no sharpening. It works on raw (Accurate) previews and exports, and is separate from the Sharpness slider.";
   $("#mode").onchange = () => { S.params.colorMode = +$("#mode").value; $("#mode").blur(); syncSliders(); scheduleRender(); };
   $("#mono").onchange = () => { S.params.mono = $("#mono").checked; syncSliders(); scheduleRender(); };
@@ -403,6 +403,14 @@ function buildSliders(){
   $("#rotL").onclick = () => setRot(rotOf(S.photo.id) + 90);
   $("#rotR").onclick = () => setRot(rotOf(S.photo.id) - 90);
   $("#rot0").onclick = () => setRot(0);
+  $("#flipH").onclick = () => { if (!S.photo) return; const g = GEO[S.photo.id] || {}; setGeoPatch({flipH: !g.flipH}); };
+  $("#flipV").onclick = () => { if (!S.photo) return; const g = GEO[S.photo.id] || {}; setGeoPatch({flipV: !g.flipV}); };
+  $("#perspV").oninput = e => setGeoPatch({perspV: +e.target.value});
+  $("#perspV").ondblclick = () => setGeoPatch({perspV: 0});
+  $("#perspV").onchange = e => e.target.blur();
+  $("#perspH").oninput = e => setGeoPatch({perspH: +e.target.value});
+  $("#perspH").ondblclick = () => setGeoPatch({perspH: 0});
+  $("#perspH").onchange = e => e.target.blur();
   $("#lensSearch").oninput = () => { buildLensSel(); $("#lensSearch").focus(); };
   $("#lensSearch").onsearch = () => buildLensSel();
   $("#lensSel").onchange = () => {
@@ -1074,7 +1082,7 @@ function syncSliders(){
   syncFilm();
   for (const [g, keys] of Object.entries(GROUPS)){
     const ch = keys.some(k => {
-      if (k.startsWith("curve")) return JSON.stringify(S.params[k] || null) !== JSON.stringify(S.base[k] || null);
+      if (k.startsWith("curve") || k === "hsl") return JSON.stringify(S.params[k] || null) !== JSON.stringify(S.base[k] || null);
       return typeof NEUTRAL[k] === "string" || typeof NEUTRAL[k] === "boolean"
         ? (S.params[k] || "") !== (S.base[k] || "") : Math.abs((S.params[k] ?? NEUTRAL[k]) - (S.base[k] ?? NEUTRAL[k])) > 1e-9;
     });
@@ -1089,11 +1097,12 @@ function syncSliders(){
   syncSignalFlow();
   drawCurveUI();
   drawWheels();
+  syncHSL();
 }
 
 function current(){ return S.idx >= 0 ? S.list[S.idx] : null; }
 function dirty(){ return Object.keys(NEUTRAL).some(k => {
-  if (k.startsWith("curve")) return JSON.stringify(S.params[k] || null) !== JSON.stringify(S.base[k] || null);
+  if (k.startsWith("curve") || k === "hsl") return JSON.stringify(S.params[k] || null) !== JSON.stringify(S.base[k] || null);
   return typeof NEUTRAL[k] === "string" ? (S.params[k] || "") !== (S.base[k] || "") : Math.abs(S.params[k] - S.base[k]) > 1e-9;
 }); }
 
@@ -1312,6 +1321,89 @@ function wheelsInit(){
     window.addEventListener("mouseup", () => { down = false; });
     cv.addEventListener("dblclick", () => { if (!S.params) return; S.params[sk] = 0; syncSliders(); scheduleRender(); });
   }
+}
+
+// ---------- 8-Band HSL Colour Editor ----------
+const HSL_BANDS = [
+  ["R", "Red", "#e84a4a"],
+  ["O", "Orange", "#f08c38"],
+  ["Y", "Yellow", "#e8cf42"],
+  ["G", "Green", "#49c96b"],
+  ["A", "Aqua", "#38c6d4"],
+  ["B", "Blue", "#4a86f0"],
+  ["P", "Purple", "#9b64f0"],
+  ["M", "Magenta", "#e056b0"],
+];
+let HSL_BAND = 0;
+function hslObj(){
+  const o = S.params?.hsl;
+  return {
+    h: o?.h ? o.h.slice(0, 8) : Array(8).fill(0),
+    s: o?.s ? o.s.slice(0, 8) : Array(8).fill(0),
+    l: o?.l ? o.l.slice(0, 8) : Array(8).fill(0),
+  };
+}
+function hslSet(ch, val){
+  if (!S.params) return;
+  const o = hslObj();
+  o[ch][HSL_BAND] = +val;
+  const any = o.h.some(v => Math.abs(v) > 1e-6) || o.s.some(v => Math.abs(v) > 1e-6) || o.l.some(v => Math.abs(v) > 1e-6);
+  S.params.hsl = any ? o : null;
+  syncSliders(); scheduleRender();
+}
+function syncHSL(){
+  const box = $("#hslBands");
+  if (!box) return;
+  const o = hslObj();
+  box.querySelectorAll(".hslBand").forEach((b, i) => {
+    b.classList.toggle("on", i === HSL_BAND);
+    b.classList.toggle("mod", Math.abs(o.h[i]) > 1e-6 || Math.abs(o.s[i]) > 1e-6 || Math.abs(o.l[i]) > 1e-6);
+  });
+  const h = o.h[HSL_BAND] || 0, s = o.s[HSL_BAND] || 0, l = o.l[HSL_BAND] || 0;
+  const col = HSL_BANDS[HSL_BAND][2];
+  for (const [id, v, txt] of [
+    ["hslH", h, (h > 0 ? "+" : "") + Math.round(h * 30) + "°"],
+    ["hslS", s, (s > 0 ? "+" : "") + Math.round(s * 100) + "%"],
+    ["hslL", l, (l > 0 ? "+" : "") + Math.round(l * 100) + "%"],
+  ]){
+    const inp = $("#" + id);
+    if (!inp) continue;
+    inp.dataset.col = col;
+    inp.value = v;
+    $("#" + id + "Val").textContent = txt;
+    paintFader(inp);
+  }
+}
+function hslInit(){
+  const box = $("#hslBands");
+  if (!box) return;
+  box.innerHTML = HSL_BANDS.map(([short, name, col], i) =>
+    `<button class="hslBand${i === 0 ? " on" : ""}" data-bi="${i}" style="--bc:${col}" title="${name} band"><i></i><span>${short}</span></button>`
+  ).join("");
+  box.querySelectorAll(".hslBand").forEach(b => {
+    b.onclick = () => { HSL_BAND = +b.dataset.bi; syncHSL(); };
+  });
+  for (const [id, ch] of [["hslH", "h"], ["hslS", "s"], ["hslL", "l"]]){
+    const inp = $("#" + id);
+    if (!inp) continue;
+    inp.oninput = () => hslSet(ch, +inp.value);
+    inp.ondblclick = () => hslSet(ch, 0);
+    inp.onchange = () => inp.blur();
+  }
+  $("#hslResetBand").onclick = () => {
+    if (!S.params) return;
+    const o = hslObj();
+    o.h[HSL_BAND] = 0; o.s[HSL_BAND] = 0; o.l[HSL_BAND] = 0;
+    const any = o.h.some(v => Math.abs(v) > 1e-6) || o.s.some(v => Math.abs(v) > 1e-6) || o.l.some(v => Math.abs(v) > 1e-6);
+    S.params.hsl = any ? o : null;
+    syncSliders(); scheduleRender();
+  };
+  $("#hslResetAll").onclick = () => {
+    if (!S.params) return;
+    S.params.hsl = null;
+    syncSliders(); scheduleRender();
+  };
+  syncHSL();
 }
 
 // The app opens in the editor on the neutral development (what Sigma Photo
@@ -1720,8 +1812,8 @@ async function renderBig(showOrig){
 const GEO = {};
 function geoKey(id){
   const g = GEO[id];
-  if (!g || (!(g.turn % 4) && Math.abs(g.angle) < 1e-6 && (!g.w || (g.x === 0 && g.y === 0 && g.w === 1 && g.h === 1)))) return "";
-  return [g.turn || 0, g.angle, g.x, g.y, g.w, g.h].map(v => (+v).toFixed(4)).join(",");
+  if (!g || (!(g.turn % 4) && !g.flipH && !g.flipV && Math.abs(g.angle || 0) < 1e-6 && Math.abs(g.perspV || 0) < 1e-6 && Math.abs(g.perspH || 0) < 1e-6 && (!g.w || (g.x === 0 && g.y === 0 && g.w === 1 && g.h === 1)))) return "";
+  return [g.turn || 0, g.angle || 0, g.x || 0, g.y || 0, g.w || 0, g.h || 0, g.flipH ? 1 : 0, g.flipV ? 1 : 0, g.perspV || 0, g.perspH || 0].map(v => (+v).toFixed(4)).join(",");
 }
 async function loadGeo(id){
   try {
@@ -1746,11 +1838,35 @@ function rotOf(id){
 }
 function syncRot(){
   if (!S.photo || !$("#rot")) return;
+  const g = GEO[S.photo.id] || {};
   const r = rotOf(S.photo.id);
   $("#rot").value = r;
   $("#rotVal").textContent = (Math.round(r * 10) / 10) + "°";
+  $("#flipH")?.classList.toggle("on", !!g.flipH);
+  $("#flipV")?.classList.toggle("on", !!g.flipV);
+  const pv = +(g.perspV || 0), ph = +(g.perspH || 0);
+  if ($("#perspV")){ $("#perspV").value = pv; $("#perspVVal").textContent = (pv > 0 ? "+" : "") + Math.round(pv * 100); paintFader($("#perspV")); }
+  if ($("#perspH")){ $("#perspH").value = ph; $("#perspHVal").textContent = (ph > 0 ? "+" : "") + Math.round(ph * 100); paintFader($("#perspH")); }
 }
 let rotTimer = null;
+function saveGeoDebounced(id, g){
+  GEO[id] = g;
+  syncRot();
+  clearTimeout(rotTimer);
+  rotTimer = setTimeout(async () => {
+    const res = await fetch("/api/geometry", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id, ...g})});
+    if (!res.ok){ toast("Saving geometry failed: " + esc(await res.text())); return; }
+    GEO[id] = await res.json();
+    $("#cropBtn")?.classList.toggle("on", !!geoKey(id));
+    if (S.photo?.id === id){ $("#detail").classList.contains("on") ? renderBig() : drawGrid(); }
+  }, 220);
+}
+function setGeoPatch(patch){
+  if (!S.photo) return;
+  const id = S.photo.id;
+  const cur = GEO[id] || {turn: 0, angle: 0, x: 0, y: 0, w: 0, h: 0};
+  saveGeoDebounced(id, {...cur, ...patch});
+}
 // setRot saves a new rotation (the crop resets: the frame changed).
 function setRot(r){
   if (!S.photo) return;
@@ -1758,16 +1874,8 @@ function setRot(r){
   const ccw = Math.round(r / 90), angle = +(r - 90 * ccw).toFixed(2);
   const turn = (((-ccw) % 4) + 4) % 4;
   const id = S.photo.id;
-  GEO[id] = {turn, angle, x: 0, y: 0, w: 0, h: 0};
-  syncRot();
-  clearTimeout(rotTimer);
-  rotTimer = setTimeout(async () => {
-    const res = await fetch("/api/geometry", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id, turn, angle, x: 0, y: 0, w: 0, h: 0})});
-    if (!res.ok){ toast("Saving the rotation failed: " + esc(await res.text())); return; }
-    GEO[id] = await res.json();
-    $("#cropBtn")?.classList.toggle("on", !!geoKey(id));
-    if (S.photo?.id === id){ $("#detail").classList.contains("on") ? renderBig() : drawGrid(); }
-  }, 250);
+  const cur = GEO[id] || {};
+  saveGeoDebounced(id, {turn, angle, x: 0, y: 0, w: 0, h: 0, flipH: !!cur.flipH, flipV: !!cur.flipV, perspV: cur.perspV || 0, perspH: cur.perspH || 0});
 }
 
 const CROP = {on: false, g: null, aspect: 0, drag: null};
