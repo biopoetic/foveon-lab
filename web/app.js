@@ -593,24 +593,44 @@ function bind(){
   $("#photoSort").value = store.get("photoSort", "folder");
   $("#tabLooks").onclick = () => { S.filmTab = false; drawGrid(); syncModeDeck(); };
   $("#tabFilm").onclick = () => { S.filmTab = true; drawGrid(); syncModeDeck(); };
+  $("#modeLibrary").onclick = openLibraryView;
+  $("#modeCompare").onclick = openCompareView;
+  $("#libCompare").onclick = openCompareView;
+  $("#libSize").oninput = e => { $("#libGrid")?.style.setProperty("--lib-sz", e.target.value + "px"); };
+  $("#cmpSwap").onclick = () => { [CMP.a, CMP.b] = [CMP.b, CMP.a]; paintCompareView(); };
+  $("#cmpStep").onclick = () => {
+    const vis = visiblePhotos();
+    if (!vis.length) return;
+    const i = vis.findIndex(p => p.id === CMP.b?.id);
+    CMP.b = vis[(i + 1) % vis.length];
+    paintCompareView();
+  };
+  for (const k of ["A", "B"]){
+    $("#cmpStar" + k).onclick = async () => { const ph = CMP[k.toLowerCase()]; if (ph){ await toggleFavorite(ph.id); paintCompareView(); } };
+    $("#cmpRej" + k).onclick = async () => { const ph = CMP[k.toLowerCase()]; if (ph){ await fetch("/api/cull", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: ph.id, reject: !ph.reject})}); ph.reject = !ph.reject; paintCompareView(); } };
+    $("#cmpDev" + k).onclick = () => { const ph = CMP[k.toLowerCase()]; if (ph){ hideExtraViews(); selectPhoto(ph.id); openDetail(S.idx >= 0 ? S.idx : -1); } };
+  }
   $("#modeDevelop").onclick = () => {
     if (CULL.on) cullClose(true);
+    hideExtraViews();
     if (!$("#detail").classList.contains("on")) openDetail(S.idx >= 0 ? S.idx : -1);
     syncModeDeck();
   };
   $("#modeLooks").onclick = () => {
     if (CULL.on) cullClose(true);
+    hideExtraViews();
     S.filmTab = false;
-    if ($("#detail").classList.contains("on")) closeDetail(); else drawGrid();
+    if ($("#detail").classList.contains("on")) closeDetail(); else { $("#gridView").style.display = ""; drawGrid(); }
     syncModeDeck();
   };
   $("#modeFilm").onclick = () => {
     if (CULL.on) cullClose(true);
+    hideExtraViews();
     S.filmTab = true;
-    if ($("#detail").classList.contains("on")) closeDetail(); else drawGrid();
+    if ($("#detail").classList.contains("on")) closeDetail(); else { $("#gridView").style.display = ""; drawGrid(); }
     syncModeDeck();
   };
-  $("#modeCull").onclick = () => { if (!CULL.on) cullOpen(); syncModeDeck(); };
+  $("#modeCull").onclick = () => { hideExtraViews(); if (!CULL.on) cullOpen(); syncModeDeck(); };
   $("#panel").addEventListener("input", e => { if (e.target.type === "range") paintFader(e.target); });
   document.querySelectorAll("#signalFlow .sfBtn").forEach(b => b.onclick = () => { setStation(b.dataset.st); b.blur(); });
   $("#filmRackSearch").oninput = paintFilmRack;
@@ -653,6 +673,7 @@ function bind(){
     $(id).addEventListener("click", e => { if (e.target.id === id.slice(1)) close(); });
   cropInit();
   curveInit();
+  wheelsInit();
   try { const v = localStorage.getItem("fl.nr"); if (v !== null) $("#nr").value = v; } catch {}
   $("#nr").onchange = e => { try { localStorage.setItem("fl.nr", e.target.value); } catch {} };
   $("#sppOpen").onclick = () => openInSPP(false);

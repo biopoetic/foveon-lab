@@ -33,13 +33,92 @@ function paintAllFaders(){
 }
 function syncModeDeck(){
   const cull = typeof CULL !== "undefined" && CULL.on;
-  const det = !cull && $("#detail")?.classList.contains("on");
-  const film = !cull && !det && !!S.filmTab;
-  const looks = !cull && !det && !film;
+  const lib = !cull && $("#libraryView")?.classList.contains("on");
+  const cmp = !cull && !lib && $("#compareView")?.classList.contains("on");
+  const det = !cull && !lib && !cmp && $("#detail")?.classList.contains("on");
+  const film = !cull && !lib && !cmp && !det && !!S.filmTab;
+  const looks = !cull && !lib && !cmp && !det && !film;
+  $("#modeLibrary")?.classList.toggle("on", lib);
   $("#modeDevelop")?.classList.toggle("on", det);
   $("#modeLooks")?.classList.toggle("on", looks);
   $("#modeFilm")?.classList.toggle("on", film);
+  $("#modeCompare")?.classList.toggle("on", cmp);
   $("#modeCull")?.classList.toggle("on", cull);
+}
+function hideExtraViews(){
+  $("#libraryView")?.classList.remove("on");
+  $("#compareView")?.classList.remove("on");
+}
+function openLibraryView(){
+  if (CULL.on) cullClose(true);
+  $("#detail").classList.remove("on");
+  $("#gridView").style.display = "none";
+  $("#compareView")?.classList.remove("on");
+  $("#libraryView")?.classList.add("on");
+  syncModeDeck();
+  paintLibraryGrid();
+}
+function paintLibraryGrid(){
+  const grid = $("#libGrid");
+  if (!grid) return;
+  const list = visiblePhotos();
+  if ($("#libCount")) $("#libCount").textContent = `${list.length} photos`;
+  grid.innerHTML = list.map(p => {
+    const sel = S.sel.has(p.id) || S.photo?.id === p.id;
+    return `<div class="libCard${sel ? " sel" : ""}" data-id="${esc(p.id)}">
+      <div class="img"><img loading="lazy" src="/api/thumb?id=${p.id}"></div>
+      <div class="cap"><b title="${esc(p.folder + "/" + p.name)}">${esc(p.name)}</b><button class="lstar${p.favorite ? " on" : ""}" data-id="${esc(p.id)}" title="Star">★</button><button class="ldev" data-id="${esc(p.id)}" title="Develop">Dev</button></div>
+    </div>`;
+  }).join("");
+  grid.querySelectorAll(".libCard").forEach(card => {
+    card.onclick = e => {
+      if (e.target.closest("button")) return;
+      photoClicked(card.dataset.id, e);
+      paintLibraryGrid();
+    };
+    card.ondblclick = () => {
+      hideExtraViews();
+      selectPhoto(card.dataset.id);
+      openDetail(S.idx >= 0 ? S.idx : -1);
+    };
+  });
+  grid.querySelectorAll(".lstar").forEach(b => b.onclick = async e => {
+    e.stopPropagation(); await toggleFavorite(b.dataset.id); paintLibraryGrid();
+  });
+  grid.querySelectorAll(".ldev").forEach(b => b.onclick = e => {
+    e.stopPropagation(); hideExtraViews(); selectPhoto(b.dataset.id); openDetail(S.idx >= 0 ? S.idx : -1);
+  });
+}
+
+const CMP = {a: null, b: null};
+function openCompareView(){
+  if (CULL.on) cullClose(true);
+  const vis = visiblePhotos();
+  if (!vis.length){ toast("No photos to compare.", 3000); return; }
+  const picked = [...S.sel].map(id => vis.find(p => p.id === id)).filter(Boolean);
+  if (picked.length >= 2){ CMP.a = picked[0]; CMP.b = picked[1]; }
+  else {
+    const cur = S.photo || vis[0];
+    const idx = Math.max(0, vis.findIndex(p => p.id === cur.id));
+    CMP.a = cur;
+    CMP.b = vis[(idx + 1) % vis.length];
+  }
+  $("#detail").classList.remove("on");
+  $("#gridView").style.display = "none";
+  $("#libraryView")?.classList.remove("on");
+  $("#compareView")?.classList.add("on");
+  syncModeDeck();
+  paintCompareView();
+}
+function paintCompareView(){
+  for (const [k, ph] of [["A", CMP.a], ["B", CMP.b]]){
+    if (!ph) continue;
+    $("#cmpImg" + k).src = "/api/cullimg?id=" + encodeURIComponent(ph.id);
+    $("#cmpName" + k).textContent = ph.name;
+    $("#cmpInfo" + k).textContent = cullInfoText(ph);
+    $("#cmpStar" + k).classList.toggle("on", !!ph.favorite);
+    $("#cmpRej" + k).classList.toggle("on", !!ph.reject);
+  }
 }
 
 function setStation(st){
@@ -1009,6 +1088,7 @@ function syncSliders(){
   paintAllFaders();
   syncSignalFlow();
   drawCurveUI();
+  drawWheels();
 }
 
 function current(){ return S.idx >= 0 ? S.list[S.idx] : null; }
@@ -1177,6 +1257,61 @@ function curveInit(){
   window.addEventListener("mouseup", () => {
     if (CURVE_UI.drag >= 0){ CURVE_UI.drag = -1; syncSliders(); }
   });
+}
+
+// ---------- Tactile Split-Toning Colour Wheels ----------
+function drawOneWheel(id, hueKey, satKey){
+  const cv = $("#" + id);
+  if (!cv) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1), sz = Math.round(104 * dpr);
+  if (cv.width !== sz || cv.height !== sz){ cv.width = sz; cv.height = sz; }
+  const c = cv.getContext("2d"), r = sz / 2 - 2 * dpr, cx = sz / 2, cy = sz / 2;
+  c.clearRect(0, 0, sz, sz);
+  // Conic colour wheel + radial desaturation toward centre
+  for (let a = 0; a < 360; a += 2){
+    const t0 = (a - 1) * Math.PI / 180, t1 = (a + 2) * Math.PI / 180;
+    const g = c.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, "#1c2029");
+    g.addColorStop(1, `hsl(${a},78%,52%)`);
+    c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, r, t0, t1); c.closePath();
+    c.fillStyle = g; c.fill();
+  }
+  c.strokeStyle = "rgba(255,255,255,.14)"; c.lineWidth = 1;
+  c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.stroke();
+  c.beginPath(); c.moveTo(cx - 5*dpr, cy); c.lineTo(cx + 5*dpr, cy); c.moveTo(cx, cy - 5*dpr); c.lineTo(cx, cy + 5*dpr); c.stroke();
+  const hue = S.params?.[hueKey] || 0, sat = S.params?.[satKey] || 0;
+  const rad = hue * Math.PI / 180;
+  const px = cx + Math.cos(rad) * sat * r, py = cy + Math.sin(rad) * sat * r;
+  c.beginPath(); c.arc(px, py, 5 * dpr, 0, Math.PI * 2);
+  c.fillStyle = "#090b0f"; c.fill();
+  c.lineWidth = 2 * dpr; c.strokeStyle = sat > 0.01 ? "#f0b342" : "#9aa3b5"; c.stroke();
+}
+function drawWheels(){
+  drawOneWheel("wheelShadow", "splitShadowHue", "splitShadowSat");
+  drawOneWheel("wheelHigh", "splitHighHue", "splitHighSat");
+}
+function wheelsInit(){
+  for (const [id, hk, sk] of [["wheelShadow", "splitShadowHue", "splitShadowSat"], ["wheelHigh", "splitHighHue", "splitHighSat"]]){
+    const cv = $("#" + id);
+    if (!cv) continue;
+    let down = false;
+    const update = e => {
+      if (!S.params) return;
+      const r = cv.getBoundingClientRect();
+      const dx = (e.clientX - (r.left + r.width / 2)) / (r.width / 2);
+      const dy = (e.clientY - (r.top + r.height / 2)) / (r.height / 2);
+      let hue = Math.atan2(dy, dx) * 180 / Math.PI;
+      if (hue < 0) hue += 360;
+      const sat = Math.min(1, Math.hypot(dx, dy));
+      S.params[hk] = Math.round(hue);
+      S.params[sk] = +sat.toFixed(2);
+      syncSliders(); scheduleRender();
+    };
+    cv.addEventListener("mousedown", e => { down = true; update(e); });
+    window.addEventListener("mousemove", e => { if (down) update(e); });
+    window.addEventListener("mouseup", () => { down = false; });
+    cv.addEventListener("dblclick", () => { if (!S.params) return; S.params[sk] = 0; syncSliders(); scheduleRender(); });
+  }
 }
 
 // The app opens in the editor on the neutral development (what Sigma Photo

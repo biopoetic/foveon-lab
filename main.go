@@ -1690,7 +1690,11 @@ func (s *server) exportImageOptsCtx(ctx context.Context, ph *Photo, p preset.Par
 		if err = jpeg.Encode(&buf, img, &jpeg.Options{Quality: q}); err == nil {
 			lap("encode")
 			if err = waiting(); err == nil {
-				_, err = f.Write(render.JPEGWithICC(buf.Bytes(), cs.ICC()))
+				outBytes := render.JPEGWithICC(buf.Bytes(), cs.ICC())
+				if exif := buildPhotoEXIF(ph, "Foveon Lab "+version); len(exif) > 0 {
+					outBytes = jpegWithEXIF(outBytes, exif)
+				}
+				_, err = f.Write(outBytes)
 				lap("write")
 			}
 		}

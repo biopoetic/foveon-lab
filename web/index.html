@@ -14,9 +14,11 @@
       <h1>FOVEON <span>LAB</span><small id="appVersion"></small></h1>
     </div>
     <div class="modeDeck" role="tablist" aria-label="Studio workspace">
+      <button class="modeBtn" id="modeLibrary" title="Full-screen multi-photo contact sheet">Library</button>
       <button class="modeBtn on" id="modeDevelop" title="Develop current photo in the darkroom console">Develop</button>
       <button class="modeBtn" id="modeLooks" title="Compare SPP presets on this photo (Light Table)">Looks</button>
       <button class="modeBtn" id="modeFilm" title="Compare physical film stocks on this photo">Film Lab</button>
+      <button class="modeBtn" id="modeCompare" title="2-Up side-by-side photo comparison (select 2 photos or compare current with next)">Compare</button>
       <button class="modeBtn" id="modeCull" title="Fast cull &amp; rate view (K)">Cull</button>
     </div>
     <div class="telemetryWell"><span id="photoTitle">No photo</span><span id="photoInfo"></span></div>
@@ -116,6 +118,29 @@
         <span id="cullCount" style="color:var(--dim);min-width:110px;text-align:center"></span>
         <button id="cullNext" title="Next photo (→ or ↓)">›</button>
         <span style="color:var(--dim);font-size:11px">1–5 rate · X reject · U clear · ←/→ move · D develop</span>
+      </div>
+    </section>
+    <section id="libraryView">
+      <div class="subBar">
+        <b>CONTACT SHEET</b>
+        <span id="libCount" style="color:var(--dim);font-family:var(--mono);font-size:11px"></span>
+        <span class="spacer"></span>
+        <label class="chk">Size <input type="range" id="libSize" min="140" max="360" step="20" value="220" style="width:110px"></label>
+        <button id="libCompare" title="Compare the selected photos side by side">Compare 2-Up</button>
+      </div>
+      <div id="libGrid"></div>
+    </section>
+    <section id="compareView">
+      <div class="subBar">
+        <b>2-UP COMPARE</b>
+        <span id="cmpHint" style="color:var(--dim);font-size:12px">Ctrl-click any two photos in the list to compare them</span>
+        <span class="spacer"></span>
+        <button id="cmpSwap" title="Swap left and right photos">⇄ Swap</button>
+        <button id="cmpStep" title="Advance right photo to next in list">Next B ›</button>
+      </div>
+      <div id="cmpSplit">
+        <div class="cmpPane" id="cmpA"><div class="cmpImgWrap"><img id="cmpImgA" alt=""></div><div class="cmpFoot"><b id="cmpNameA"></b><span id="cmpInfoA"></span><span class="spacer"></span><button id="cmpStarA">★</button><button id="cmpRejA">✕</button><button id="cmpDevA" class="primary">Develop</button></div></div>
+        <div class="cmpPane" id="cmpB"><div class="cmpImgWrap"><img id="cmpImgB" alt=""></div><div class="cmpFoot"><b id="cmpNameB"></b><span id="cmpInfoB"></span><span class="spacer"></span><button id="cmpStarB">★</button><button id="cmpRejB">✕</button><button id="cmpDevB" class="primary">Develop</button></div></div>
       </div>
     </section>
     <section id="detail">
@@ -323,6 +348,10 @@
                 <button class="cPre" id="curveReset" title="Reset active curve channel to linear">↺</button>
               </div>
               <canvas id="curveCv" width="256" height="168" title="Click to add a point, drag to shape, double-click or right-click a point to remove"></canvas>
+            </div>
+            <div class="wheelRow">
+              <div class="wheelBox"><span>SHADOWS</span><canvas id="wheelShadow" width="112" height="112" title="Drag to tint shadows · double-click to reset"></canvas></div>
+              <div class="wheelBox"><span>HIGHLIGHTS</span><canvas id="wheelHigh" width="112" height="112" title="Drag to tint highlights · double-click to reset"></canvas></div>
             </div>
           </div>
         </div>

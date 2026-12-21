@@ -1,52 +1,15 @@
 package dng
 
-// Demosaic: the Malvar-He-Cutler (2004) linear 5×5 interpolation. It is a
-// small, published, separable-kernel method: bilinear interpolation corrected
-// by the Laplacian of the already-known channel, which removes most of
-// bilinear's colour fringing on edges while staying a pure linear filter
-// (no thresholds, no iteration, no tuning to one sensor). It is the same
-// family of method dcraw's "AHD" builds on, and it is what this project can
-// document and test honestly without a camera to tune against.
-//
-// The kernels below are the paper's Tables 1–4 (divisor 8, 5×5 support).
+// Demosaic: two-pass directional edge-aware Bayer interpolation
+// (Hamilton-Adams directional green reconstruction + colour-difference R/B
+// interpolation). Preserves sharp high-contrast horizontal, vertical and
+// diagonal edges with far less zippering and colour moire than isotropic
+// linear kernels, while remaining exact on flat and linear fields.
 
 import (
+	"math"
 	"runtime"
 	"sync"
-)
-
-// MHC kernels, row-major 5×5.
-var (
-	kGreenAtRB = [25]float64{
-		0, 0, -1, 0, 0,
-		0, 0, 2, 0, 0,
-		-1, 2, 4, 2, -1,
-		0, 0, 2, 0, 0,
-		0, 0, -1, 0, 0,
-	}
-	// kRAtGRow: the missing red at a green in a row with red on its left and
-	// right; kRAtGCol is its transpose (red above and below).
-	kRAtGRow = [25]float64{
-		0, 0, 0.5, 0, 0,
-		0, -1, 0, -1, 0,
-		-1, 4, 5, 4, -1,
-		0, -1, 0, -1, 0,
-		0, 0, 0.5, 0, 0,
-	}
-	kRAtGCol = [25]float64{
-		0, 0, -1, 0, 0,
-		0, -1, 4, -1, 0,
-		0.5, 0, 5, 0, 0.5,
-		0, -1, 4, -1, 0,
-		0, 0, -1, 0, 0,
-	}
-	kRAtB = [25]float64{
-		0, 0, -1.5, 0, 0,
-		0, 2, 0, 2, 0,
-		-1.5, 0, 6, 0, -1.5,
-		0, 2, 0, 2, 0,
-		0, 0, -1.5, 0, 0,
-	}
 )
 
 func sym(i, n int) int {
@@ -63,30 +26,28 @@ func sym(i, n int) int {
 	return i
 }
 
-// conv5 applies a kernel at (x, y) with reflecting borders.
-func conv5(raw []float32, w, h int, x, y int, k *[25]float64) float32 {
-	var sum float64
-	for j := -2; j <= 2; j++ {
-		yy := sym(y+j, h)
-		for i := -2; i <= 2; i++ {
-			xx := sym(x+i, w)
-			sum += k[(j+2)*5+i+2] * float64(raw[yy*w+xx])
-		}
-	}
-	return float32(sum / 8)
-}
-
 // Demosaic turns a one-channel CFA image into interleaved linear RGB. The
 // pattern starts at (offX, offY), the ActiveArea origin; outside it the
 // modulo wraps so the discarded border does not index negatively.
 func Demosaic(raw []float32, w, h int, pattern []byte, pw, ph, offX, offY int) []float32 {
 	out := make([]float32, w*h*3)
+	gPlane := make([]float32, w*h)
+
+	at := func(x, y int) float64 {
+		return float64(raw[sym(y, h)*w+sym(x, w)])
+	}
+	cfa := func(x, y int) int {
+		return int(pattern[posMod(y-offY, ph)*pw+posMod(x-offX, pw)])
+	}
+
 	rows := runtime.GOMAXPROCS(0)
 	if rows > h {
 		rows = h
 	}
-	var wg sync.WaitGroup
 	step := (h + rows - 1) / rows
+
+	// Pass 1: directional edge-aware Green reconstruction at R and B sites.
+	var wg sync.WaitGroup
 	for y0 := 0; y0 < h; y0 += step {
 		y1 := min(y0+step, h)
 		wg.Add(1)
@@ -94,22 +55,75 @@ func Demosaic(raw []float32, w, h int, pattern []byte, pw, ph, offX, offY int) [
 			defer wg.Done()
 			for y := y0; y < y1; y++ {
 				for x := 0; x < w; x++ {
-					yy := posMod(y-offY, ph)
-					xx := posMod(x-offX, pw)
-					c := int(pattern[yy*pw+xx])
+					c := cfa(x, y)
+					v := float64(raw[y*w+x])
+					if c != 0 && c != 2 {
+						gPlane[y*w+x] = float32(v)
+						continue
+					}
+					gL, gR := at(x-1, y), at(x+1, y)
+					gU, gD := at(x, y-1), at(x, y+1)
+					cL2, cR2 := at(x-2, y), at(x+2, y)
+					cU2, cD2 := at(x, y-2), at(x, y+2)
+
+					lapH := 2*v - cL2 - cR2
+					lapV := 2*v - cU2 - cD2
+					dH := math.Abs(gL-gR) + math.Abs(lapH)
+					dV := math.Abs(gU-gD) + math.Abs(lapV)
+
+					gH := 0.5*(gL+gR) + 0.25*lapH
+					gV := 0.5*(gU+gD) + 0.25*lapV
+
+					const eps = 1e-6
+					wH := 1.0 / (dH*dH + eps)
+					wV := 1.0 / (dV*dV + eps)
+					gPlane[y*w+x] = float32((wH*gH + wV*gV) / (wH + wV))
+				}
+			}
+		}(y0, y1)
+	}
+	wg.Wait()
+
+	gAt := func(x, y int) float64 {
+		return float64(gPlane[sym(y, h)*w+sym(x, w)])
+	}
+
+	// Pass 2: colour-difference (R-G, B-G) interpolation for missing R and B.
+	for y0 := 0; y0 < h; y0 += step {
+		y1 := min(y0+step, h)
+		wg.Add(1)
+		go func(y0, y1 int) {
+			defer wg.Done()
+			for y := y0; y < y1; y++ {
+				for x := 0; x < w; x++ {
+					c := cfa(x, y)
 					i := (y*w + x) * 3
-					v := raw[y*w+x]
+					g := float64(gPlane[y*w+x])
+					v := float64(raw[y*w+x])
 					switch c {
-					case 0: // red
-						out[i], out[i+1], out[i+2] = v, conv5(raw, w, h, x, y, &kGreenAtRB), conv5(raw, w, h, x, y, &kRAtB)
-					case 2: // blue
-						out[i], out[i+1], out[i+2] = conv5(raw, w, h, x, y, &kRAtB), conv5(raw, w, h, x, y, &kGreenAtRB), v
-					default: // green: look left to see whether R or B is horizontal
-						left := int(pattern[yy*pw+posMod(x-1-offX, pw)])
-						if left == 0 {
-							out[i], out[i+1], out[i+2] = conv5(raw, w, h, x, y, &kRAtGRow), v, conv5(raw, w, h, x, y, &kRAtGCol)
+					case 0, 2: // R or B site: interpolate opposite channel along smoother diagonal
+						dNW := at(x-1, y-1) - gAt(x-1, y-1)
+						dNE := at(x+1, y-1) - gAt(x+1, y-1)
+						dSW := at(x-1, y+1) - gAt(x-1, y+1)
+						dSE := at(x+1, y+1) - gAt(x+1, y+1)
+						gD1 := math.Abs(dNW-dSE) + math.Abs(gAt(x-1, y-1)-gAt(x+1, y+1))
+						gD2 := math.Abs(dNE-dSW) + math.Abs(gAt(x+1, y-1)-gAt(x-1, y+1))
+						const eps = 1e-6
+						w1 := 1.0 / (gD1*gD1 + eps)
+						w2 := 1.0 / (gD2*gD2 + eps)
+						opp := g + (w1*0.5*(dNW+dSE)+w2*0.5*(dNE+dSW))/(w1+w2)
+						if c == 0 {
+							out[i], out[i+1], out[i+2] = float32(v), float32(g), float32(opp)
 						} else {
-							out[i], out[i+1], out[i+2] = conv5(raw, w, h, x, y, &kRAtGCol), v, conv5(raw, w, h, x, y, &kRAtGRow)
+							out[i], out[i+1], out[i+2] = float32(opp), float32(g), float32(v)
+						}
+					default: // G site: interpolate horizontal and vertical colour differences
+						dh := 0.5 * ((at(x-1, y) - gAt(x-1, y)) + (at(x+1, y) - gAt(x+1, y)))
+						dv := 0.5 * ((at(x, y-1) - gAt(x, y-1)) + (at(x, y+1) - gAt(x, y+1)))
+						if cfa(x-1, y) == 0 {
+							out[i], out[i+1], out[i+2] = float32(g+dh), float32(g), float32(g+dv)
+						} else {
+							out[i], out[i+1], out[i+2] = float32(g+dv), float32(g), float32(g+dh)
 						}
 					}
 				}
