@@ -1443,6 +1443,13 @@ function setZoom(on, cx, cy){
 function zoomInit(){
   const big = $("#big");
   $("#zoomBtn").onclick = () => setZoom(!ZOOM.on, .5, .5);
+  $("#zoomPct").onclick = () => {
+    if (!ZOOM.on) return;
+    const steps = [1, 2, 4, 8];
+    const next = steps.find(s => s > ZOOM.scale + 0.05);
+    if (!next){ setZoom(false); return; }
+    ZOOM.scale = next; zoomBadge(); scheduleZoomRender();
+  };
   // The wheel zooms the picture itself: 100% up to 800%, centred on the
   // cursor, and back out to the fit view.
   $("#stage").addEventListener("wheel", e => {
@@ -1457,11 +1464,21 @@ function zoomInit(){
     if (!r.width || !r.height) return;
     setZoom(true, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)));
   });
-  big.addEventListener("mousedown", e => {
-    if (!ZOOM.on || e.button !== 0) return;
+  const startPan = e => {
+    if (!ZOOM.on || e.button !== 0 || e.target.closest("#cropBar")) return;
     e.preventDefault();
     ZOOM.drag = {x: e.clientX, y: e.clientY};
     big.classList.add("drag");
+  };
+  big.addEventListener("mousedown", startPan);
+  $("#stage").addEventListener("mousedown", e => { if (ZOOM.space && ZOOM.on) startPan(e); });
+  window.addEventListener("keydown", e => {
+    if (e.code === "Space" && ZOOM.on && !e.target.matches("input,textarea,select")){
+      e.preventDefault(); ZOOM.space = true; $("#stage").classList.add("panning");
+    }
+  });
+  window.addEventListener("keyup", e => {
+    if (e.code === "Space"){ ZOOM.space = false; $("#stage").classList.remove("panning"); }
   });
   window.addEventListener("mousemove", e => {
     if (!ZOOM.drag) return;

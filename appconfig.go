@@ -96,6 +96,9 @@ func loadConfig() (appConfig, bool) {
 		backupCorruptJSON("config", configPath(), data, 0o600)
 		return appConfig{}, false
 	}
+	if c.AI != nil && c.AI.Key != "" {
+		c.AI.Key = unprotectSecret(c.AI.Key)
+	}
 	return c, true
 }
 
@@ -107,6 +110,11 @@ func loadConfig() (appConfig, bool) {
 // A caller that changes one setting uses updateConfig, not this: a bare
 // load-then-save can overwrite a change another request made in between.
 func saveConfig(c appConfig) error {
+	if c.AI != nil && c.AI.Key != "" {
+		aiCopy := *c.AI
+		aiCopy.Key = protectSecret(aiCopy.Key)
+		c.AI = &aiCopy
+	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -137,6 +145,8 @@ func updateConfig(change func(c *appConfig) bool) error {
 				return fmt.Errorf("the settings file is damaged and could not be set aside: %w", werr)
 			}
 			log.Printf("config: %s is not valid JSON; kept as %s.bad and started fresh", p, p)
+		} else if c.AI != nil && c.AI.Key != "" {
+			c.AI.Key = unprotectSecret(c.AI.Key)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err

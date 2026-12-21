@@ -818,6 +818,9 @@ function bind(){
     if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && S.photo){ e.preventDefault(); toggleFavorite(S.photo.id); return; }
     if (e.key === "Delete" && !e.ctrlKey && !e.metaKey && S.photo){ e.preventDefault(); deletePhoto(S.photo.id); return; }
     if ((e.key === "z" || e.key === "Z") && !e.ctrlKey && !e.metaKey && $("#detail").classList.contains("on")){ e.preventDefault(); setZoom(!ZOOM.on); return; }
+    if (inDetail && (e.key === "+" || e.key === "=") && !e.ctrlKey && !e.metaKey){ e.preventDefault(); if (!ZOOM.on) setZoom(true, .5, .5); else { ZOOM.scale = Math.min(8, ZOOM.scale * 1.5); zoomBadge(); scheduleZoomRender(); } return; }
+    if (inDetail && (e.key === "-" || e.key === "_") && !e.ctrlKey && !e.metaKey && ZOOM.on){ e.preventDefault(); const ns = ZOOM.scale / 1.5; if (ns < 1.05) setZoom(false); else { ZOOM.scale = ns; zoomBadge(); scheduleZoomRender(); } return; }
+    if (inDetail && e.key === "0" && !e.ctrlKey && !e.metaKey && ZOOM.on){ e.preventDefault(); setZoom(false); return; }
     if ((e.key === "[" || e.key === "]") && S.photo){ e.preventDefault(); setRot(rotOf(S.photo.id) + (e.key === "[" ? 90 : -90)); return; }
     if (e.key === "ArrowDown" || e.key === "PageDown"){ e.preventDefault(); stepPhoto(1); }
     else if (e.key === "ArrowUp" || e.key === "PageUp"){ e.preventDefault(); stepPhoto(-1); }

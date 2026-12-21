@@ -358,10 +358,11 @@ body.full #soloExit{display:block}
 #zoomPct{
   position:absolute;top:10px;right:10px;background:#0a0c10dd;border:1px solid var(--line2);
   padding:3px 9px;border-radius:3px;font:700 11px/1.2 var(--mono);color:var(--accent);
-  display:none;pointer-events:none;font-variant-numeric:tabular-nums;
+  display:none;cursor:pointer;font-variant-numeric:tabular-nums;z-index:5;
 }
+#zoomPct:hover{border-color:var(--accent)}
 #stage.zoomed #zoomPct{display:block}
-#stage.zoomed #big.drag{cursor:grabbing}
+#stage.zoomed #big.drag,#stage.panning{cursor:grabbing}
 #bigOrig,#clipCv{position:absolute;display:none;pointer-events:none}
 #splitLine{position:absolute;display:none;width:18px;margin-left:-9px;cursor:ew-resize;z-index:4}
 #splitLine::before{content:"";position:absolute;left:8px;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 6px #000}
