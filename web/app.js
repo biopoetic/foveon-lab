@@ -615,6 +615,14 @@ function bind(){
   document.querySelectorAll("#signalFlow .sfBtn").forEach(b => b.onclick = () => { setStation(b.dataset.st); b.blur(); });
   $("#filmRackSearch").oninput = paintFilmRack;
   $("#soloExit").onclick = () => { if (document.body.classList.contains("full")) toggleFull(); };
+  const setStrip = on => {
+    document.body.classList.toggle("strip", !!on);
+    $("#stripBtn")?.classList.toggle("on", !!on);
+    store.set("strip", !!on);
+    setTimeout(() => { if ($("#detail").classList.contains("on")){ layoutSplit(); fitOver($("#clipCv")); } }, 50);
+  };
+  $("#stripBtn").onclick = () => { setStrip(!document.body.classList.contains("strip")); $("#stripBtn").blur(); };
+  setStrip(store.get("strip", false));
   setStation(store.get("station", "sensor"));
   $("#welcomePick").onclick = chooseFirstFolder;
   $("#welcomeCard").onclick = importFromCard;

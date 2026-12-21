@@ -752,6 +752,42 @@ body.empty header label.chk,body.empty header #folders,body.empty header #cardBt
 .fCart .fn{font:700 11px/1.2 system-ui,sans-serif;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fCart .fm{font:600 9px/1.1 var(--mono);color:var(--dim);display:flex;justify-content:space-between}
 
+/* Inline crisp SVG icons */
+svg.ic{width:14px;height:14px;vertical-align:-2px;display:inline-block}
+
+/* Dichroic Enlarger Head & Paper Grade 00-5 Bank */
+.dichroicHead{
+  background:linear-gradient(180deg,#12151d 0%,#0c0e14 100%);
+  border:1px solid #2b3140;border-radius:5px;padding:8px 9px;margin-top:8px;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.75);
+}
+.gradeBank{display:flex;gap:3px;margin-top:6px;flex-wrap:wrap}
+.gradeBank button{
+  flex:1 1 28px;padding:3px 4px;font:700 10px/1.2 var(--mono);text-align:center;
+}
+.gradeBank button.on{
+  background:linear-gradient(180deg,#f5c258 0%,#d89828 100%);
+  color:#171000;border-color:#7d540d;
+}
+
+/* Bottom Filmstrip Mode (symmetric full-width lightbox) */
+body.strip #app{grid-template-columns:1fr;grid-template-rows:auto 1fr 94px}
+body.strip aside#photos{
+  grid-row:3;grid-column:1;border-right:0;border-top:2px solid #090b0f;
+  flex-direction:row;align-items:stretch;
+}
+body.strip #selBar,body.strip #cullFilters,body.strip #photoSearchBar{display:none}
+body.strip #photoList{display:flex;flex-direction:row;align-items:center;gap:4px;padding:4px 8px;overflow-x:auto;overflow-y:hidden}
+body.strip .folder{display:none}
+body.strip .fgroup{display:flex !important;flex-direction:row;gap:4px}
+body.strip .ph{
+  flex-direction:column;gap:2px;padding:4px;width:92px;flex:none;
+  border:1px solid #242936;border-radius:4px;background:#13161e;
+}
+body.strip .ph img{width:82px;height:54px}
+body.strip .ph > div{width:100%;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+body.strip .ph small,body.strip .ph .star,body.strip .ph .trash,body.strip .ph .rate{display:none}
+
 @media (max-width:1100px){
   #app{grid-template-columns:210px 1fr}
   #detail{grid-template-columns:1fr 280px}

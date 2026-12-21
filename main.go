@@ -150,6 +150,9 @@ func scanPhotos(roots []string, all bool) []*Photo {
 				}
 				return nil
 			}
+			if strings.HasPrefix(d.Name(), "._") {
+				return nil // skip macOS AppleDouble resource-fork files
+			}
 			ext := strings.ToLower(filepath.Ext(p))
 			sigma := ext == ".x3f" || reSDIM.MatchString(d.Name())
 			// A DNG is another camera's raw: it belongs in the list the way

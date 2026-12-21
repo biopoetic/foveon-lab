@@ -19,12 +19,13 @@ function paintFader(inp){
   const min = parseFloat(inp.min), max = parseFloat(inp.max), val = parseFloat(inp.value);
   if (!isFinite(min) || !isFinite(max) || max <= min) return;
   const pct = Math.max(0, Math.min(100, (val - min) / (max - min) * 100));
+  const col = inp.dataset.col || "var(--accent)";
   if (min < 0 && max > 0){
     const z = (-min) / (max - min) * 100;
     const lo = Math.min(z, pct), hi = Math.max(z, pct);
-    inp.style.setProperty("--track", `linear-gradient(90deg,var(--well) ${lo.toFixed(1)}%,var(--accent) ${lo.toFixed(1)}%,var(--accent) ${hi.toFixed(1)}%,var(--well) ${hi.toFixed(1)}%)`);
+    inp.style.setProperty("--track", `linear-gradient(90deg,var(--well) ${lo.toFixed(1)}%,${col} ${lo.toFixed(1)}%,${col} ${hi.toFixed(1)}%,var(--well) ${hi.toFixed(1)}%)`);
   } else {
-    inp.style.setProperty("--track", `linear-gradient(90deg,var(--accent) 0%,var(--accent) ${pct.toFixed(1)}%,var(--well) ${pct.toFixed(1)}%,var(--well) 100%)`);
+    inp.style.setProperty("--track", `linear-gradient(90deg,${col} 0%,${col} ${pct.toFixed(1)}%,var(--well) ${pct.toFixed(1)}%,var(--well) 100%)`);
   }
 }
 function paintAllFaders(){
@@ -68,6 +69,50 @@ const GLASS_PRESETS = [
   {id: "ir-ir590", label: "OG590 IR", col: "radial-gradient(circle at 35% 30%,#ff5533,#5c0814)"},
   {id: "ir-ir720", label: "RG715 IR", col: "radial-gradient(circle at 35% 30%,#781828,#140408)"},
 ];
+// Live GPU hover-preview for Optical Glass Discs & Film Cartridges.
+const HOVER_PREV = {saved: null, timer: null, active: false};
+function hoverPreviewStart(mutator){
+  if (!gpuUsable() || !S.params) return;
+  clearTimeout(HOVER_PREV.timer);
+  HOVER_PREV.timer = setTimeout(() => {
+    if (!HOVER_PREV.active){
+      HOVER_PREV.saved = {...S.params};
+      HOVER_PREV.active = true;
+    }
+    const prevApplying = HIST.applying;
+    HIST.applying = true;
+    try {
+      S.params = {...HOVER_PREV.saved};
+      mutator(S.params);
+      gpuNow();
+    } finally {
+      HIST.applying = prevApplying;
+    }
+  }, 90);
+}
+function hoverPreviewEnd(){
+  clearTimeout(HOVER_PREV.timer);
+  if (!HOVER_PREV.active || !HOVER_PREV.saved) return;
+  const prevApplying = HIST.applying;
+  HIST.applying = true;
+  try {
+    S.params = {...HOVER_PREV.saved};
+    HOVER_PREV.saved = null;
+    HOVER_PREV.active = false;
+    gpuNow();
+  } finally {
+    HIST.applying = prevApplying;
+  }
+}
+function hoverPreviewCommit(){
+  clearTimeout(HOVER_PREV.timer);
+  if (HOVER_PREV.active && HOVER_PREV.saved){
+    S.params = {...HOVER_PREV.saved};
+  }
+  HOVER_PREV.saved = null;
+  HOVER_PREV.active = false;
+}
+
 function paintGlassDiscs(){
   const box = $("#glassDiscs");
   if (!box) return;
@@ -75,10 +120,13 @@ function paintGlassDiscs(){
   const active = GLASS_PRESETS.find(g => g.id === cur);
   if ($("#glassActive")) $("#glassActive").textContent = active ? active.label.toUpperCase() : (cur ? cur.toUpperCase() : "CLEAR");
   box.innerHTML = GLASS_PRESETS.map(g =>
-    `<button class="gDisc${cur === g.id ? " on" : ""}" data-fid="${esc(g.id)}" title="Mount ${esc(g.label)} optical filter"><span class="lens" style="background:${g.col}"></span><span>${esc(g.label)}</span></button>`
+    `<button class="gDisc${cur === g.id ? " on" : ""}" data-fid="${esc(g.id)}" title="Mount ${esc(g.label)} optical filter (hover to preview)"><span class="lens" style="background:${g.col}"></span><span>${esc(g.label)}</span></button>`
   ).join("");
   box.querySelectorAll(".gDisc").forEach(btn => {
+    btn.onmouseenter = () => hoverPreviewStart(p => { p.filter = btn.dataset.fid; });
+    btn.onmouseleave = hoverPreviewEnd;
     btn.onclick = () => {
+      hoverPreviewCommit();
       S.params.filter = btn.dataset.fid;
       syncSliders(); scheduleRender(); paintGlassDiscs();
     };
@@ -99,21 +147,47 @@ function paintFilmRack(){
   if (!box || !FILMS.length) return;
   const q = ($("#filmRackSearch")?.value || "").trim().toLowerCase();
   const cur = S.params?.film || "";
-  const items = FILMS.map((f, i) => ({f, i})).filter(({f}) =>
-    !q || `${f.name} ${f.kind} ${f.iso}`.toLowerCase().includes(q)
+  const items = FILMS.map((f, i) => ({f, i, full: f.maker + " " + f.name})).filter(({f, full}) =>
+    !q || `${full} ${f.kind} ${f.iso}`.toLowerCase().includes(q)
   );
   let html = `<button class="fCart${!cur ? " on" : ""}" data-fi="-1" style="--cart-col:#59637a"><span class="fn">None (Digital / SPP)</span><span class="fm"><span>BYPASS</span><span>RAW</span></span></button>`;
-  html += items.slice(0, 60).map(({f, i}) => {
-    const col = filmBrandColor(f.name, f.kind);
+  html += items.slice(0, 60).map(({f, i, full}) => {
+    const col = filmBrandColor(full, f.kind);
     const k = f.kind === "bw" ? "B&W" : f.kind === "slide" ? "SLIDE" : "NEG";
-    return `<button class="fCart${cur === f.name ? " on" : ""}" data-fi="${i}" style="--cart-col:${col}" title="${esc(f.name)}"><span class="fn">${esc(f.name)}</span><span class="fm"><span>${k}</span><span>ISO ${f.iso || "—"}</span></span></button>`;
+    return `<button class="fCart${cur === full ? " on" : ""}" data-fi="${i}" style="--cart-col:${col}" title="${esc(full)} (hover to preview)"><span class="fn">${esc(full)}</span><span class="fm"><span>${k}</span><span>ISO ${f.iso || "—"}</span></span></button>`;
   }).join("");
   box.innerHTML = html;
   box.querySelectorAll(".fCart").forEach(btn => {
+    btn.onmouseenter = () => {
+      const idx = +btn.dataset.fi;
+      const f = idx < 0 ? null : FILMS[idx];
+      hoverPreviewStart(p => {
+        p.film = f ? (f.maker + " " + f.name) : "";
+        p.mono = !!(f && f.bw);
+      });
+    };
+    btn.onmouseleave = hoverPreviewEnd;
     btn.onclick = () => {
+      hoverPreviewCommit();
       const idx = +btn.dataset.fi;
       useFilm(idx < 0 ? null : FILMS[idx]);
       paintFilmRack();
+    };
+  });
+}
+
+function paintGradeBank(){
+  const bank = $("#gradeBank"), sel = $("#gradeSel");
+  if (!bank || !sel) return;
+  const opts = [...sel.options];
+  const show = sel.style.display !== "none" && opts.length > 1;
+  bank.style.display = show ? "flex" : "none";
+  if (!show) return;
+  bank.innerHTML = opts.map(o => `<button class="${o.value === sel.value ? "on" : ""}" data-g="${esc(o.value)}">${esc(o.textContent)}</button>`).join("");
+  bank.querySelectorAll("button").forEach(b => {
+    b.onclick = () => {
+      S.params.grade = b.dataset.g;
+      syncSliders(); scheduleRender();
     };
   });
 }
@@ -684,6 +758,7 @@ function syncFilm(){
   } else box.style.display = "none";
   syncFormats(f);
   syncDev(f);
+  paintGradeBank();
 }
 // pushTime: the sheet's time for pushing push stops (render.PushTime).
 function pushTime(d, push){
