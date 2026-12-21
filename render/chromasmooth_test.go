@@ -147,7 +147,8 @@ func TestChromaSmoothInRender(t *testing.T) {
 		t.Error("the default recipe asks for the CPU")
 	}
 	p.ChromaSmooth = 0.5
-	if NewGPURecipe(b, p, comp).CPU == "" {
-		t.Error("the recipe with Colour blotches on does not ask for the CPU")
+	rec := NewGPURecipe(b, p, comp)
+	if rec.CPU != "" || rec.ChromaK != 0.5 || rec.ChromaCell <= 0 {
+		t.Errorf("expected native GPU ChromaSmooth recipe, got cpu=%q k=%v cell=%d", rec.CPU, rec.ChromaK, rec.ChromaCell)
 	}
 }

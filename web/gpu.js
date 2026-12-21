@@ -14,6 +14,7 @@ const GPU = (() => {
   let base = null;         // {key, w, h, hdr, rgb, aux}
   let fbs = [];            // ping-pong targets {tex, fb}
   let halo = null;         // cached blurred halation map {key, src, r, tex, fb}
+  let chroma = null;       // cached coarse chroma-smooth delta {key, src, cell, cw, ch, ctex, cfb, dtex, dfb}
   let luts = null, film = null, filmLen = 0, curveTex = null;
   const lutBuf = new Float32Array(17 * (N + 1));
   const curveBuf = new Float32Array(4 * 256);
@@ -151,8 +152,10 @@ vec3 monoGrainApply8(vec3 v, float n, float gain){
 `;
   // Pass 1: one pixel through pixOp (+ grain), written as 8-bit values.
   const PIX = HEAD + GRAIN + MONO + `
-uniform sampler2D uRGB, uAux, uLut, uFilm, uCFCurve, uLayerTex, uHalo, uCurveTex;
-uniform float uHaloK, uBloomK;
+uniform sampler2D uRGB, uAux, uLut, uFilm, uCFCurve, uLayerTex, uHalo, uCurveTex, uChromaDC;
+uniform float uHaloK, uBloomK, uChromaK;
+uniform int uChromaCell;
+uniform ivec2 uChromaSize;
 uniform bool uWBUser, uSplitOn, uCurveOn;
 uniform vec3 uWBGain, uSplitS, uSplitH;
 uniform float uSplitSSat, uSplitHSat, uSplitMid, uVigAmt, uVigMid;
@@ -283,6 +286,20 @@ float sampleCurve(int row, float v){
 void main(){
   ivec2 q = ivec2(gl_FragCoord.xy);            // image row q.y (row 0 = top)
   vec3 c = texelFetch(uRGB, q, 0).rgb;
+  // render/chromasmooth.go: coarse bilateral chroma delta added in linear space.
+  if (uChromaK > 0.){
+    vec2 gxy = (vec2(q) + 0.5) / float(uChromaCell) - 0.5;
+    ivec2 g0 = clamp(ivec2(floor(gxy)), ivec2(0), uChromaSize - 1);
+    ivec2 g1 = min(g0 + 1, uChromaSize - 1);
+    vec2 ft = clamp(gxy - floor(gxy), 0., 1.);
+    vec3 dc00 = texelFetch(uChromaDC, g0, 0).rgb;
+    vec3 dc10 = texelFetch(uChromaDC, ivec2(g1.x, g0.y), 0).rgb;
+    vec3 dc01 = texelFetch(uChromaDC, ivec2(g0.x, g1.y), 0).rgb;
+    vec3 dc11 = texelFetch(uChromaDC, g1, 0).rgb;
+    vec3 dc = mix(mix(dc00, dc10, ft.x), mix(dc01, dc11, ft.x), ft.y);
+    float d = max(dot(LUMA, c), 0.) + 0.02;
+    c = max(vec3(0.), c + uChromaK * dc * d);
+  }
   // render/film.go addHalo + render/grading.go addBloom & applyWB in linear space before tone.
   if (uHaloK > 0. || uBloomK > 0.){
     vec2 hb = texelFetch(uHalo, q, 0).rg;
@@ -536,6 +553,51 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
     }
   }
   o = vec4(s / float(hi - lo + 1), 0., 1.); }`;
+
+  // ChromaSmooth prepasses (render/chromasmooth.go): coarse relative chroma +
+  // 13x13 bilateral filter on the coarse grid, cached per Base+cell.
+  const CHROMACOARSE = HEAD + `
+uniform sampler2D uSrc; uniform int uW, uH, uCell;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+float enc(float v){ v = clamp(v, 0., 1.); return v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1. / 2.4) - 0.055; }
+void main(){
+  ivec2 g = ivec2(gl_FragCoord.xy);
+  int x0 = g.x * uCell, x1 = min(uW, x0 + uCell);
+  int y0 = g.y * uCell, y1 = min(uH, y0 + uCell);
+  vec3 sc = vec3(0.); float sy = 0., n = 0.;
+  for (int y = y0; y < y1; y++){
+    for (int x = x0; x < x1; x++){
+      vec3 c = texelFetch(uSrc, ivec2(x, y), 0).rgb;
+      float l = dot(LUMA, c);
+      float d = max(l, 0.) + 0.02;
+      sc += (c - l) / d;
+      sy += l; n += 1.;
+    }
+  }
+  o = vec4(sc / n, enc(sy / n)); }`;
+
+  const CHROMABILAT = HEAD + `
+uniform sampler2D uCoarse; uniform int uCW, uCH;
+void main(){
+  ivec2 g = ivec2(gl_FragCoord.xy);
+  vec4 c0 = texelFetch(uCoarse, g, 0);
+  vec3 sum = vec3(0.); float sw = 0.;
+  for (int dy = -6; dy <= 6; dy++){
+    int yy = g.y + dy;
+    if (yy < 0 || yy >= uCH) continue;
+    for (int dx = -6; dx <= 6; dx++){
+      int xx = g.x + dx;
+      if (xx < 0 || xx >= uCW) continue;
+      vec4 ck = texelFetch(uCoarse, ivec2(xx, yy), 0);
+      vec3 dc = ck.rgb - c0.rgb;
+      float dl = ck.a - c0.a;
+      float arg = float(dx*dx + dy*dy) / 18. + dot(dc, dc) / 0.02 + dl * dl / 0.02;
+      if (arg >= 12.) continue;
+      float w = exp(-arg);
+      sw += w; sum += w * ck.rgb;
+    }
+  }
+  o = vec4(sum / max(sw, 1e-6) - c0.rgb, 1.); }`;
   function compile(fs){
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
@@ -556,7 +618,7 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
       ctxBound = true;
       cv.addEventListener("webglcontextlost", e => {
         e.preventDefault();
-        gl = null; base = null; luts = null; film = null; filmLen = 0; curveTex = null; halo = null; fbs = []; cfCache.clear();
+        gl = null; base = null; luts = null; film = null; filmLen = 0; curveTex = null; halo = null; chroma = null; fbs = []; cfCache.clear();
         if (onLost) onLost();
       });
       cv.addEventListener("webglcontextrestored", () => {
@@ -566,7 +628,7 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
     gl = cv.getContext("webgl2", {antialias: false, depth: false, premultipliedAlpha: false, preserveDrawingBuffer: true});
     if (!gl) return false;
     if (!gl.getExtension("EXT_color_buffer_float")) return false;
-    progs = {pix: compile(PIX), blurh: compile(BLURH), usm: compile(USM), out: compile(OUT), impulse: compile(IMPULSE), halobox: compile(HALOBOX)};
+    progs = {pix: compile(PIX), blurh: compile(BLURH), usm: compile(USM), out: compile(OUT), impulse: compile(IMPULSE), halobox: compile(HALOBOX), ccoarse: compile(CHROMACOARSE), cbilat: compile(CHROMABILAT)};
     quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -601,6 +663,7 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
       layers: layerData ? tex(w, h, gl.RGB16F, gl.RGB, gl.HALF_FLOAT, layerData) : null};
     for (const f of fbs){ gl.deleteTexture(f.tex); gl.deleteFramebuffer(f.fb); }
     if (halo){ gl.deleteTexture(halo.tex); gl.deleteFramebuffer(halo.fb); halo = null; }
+    if (chroma){ gl.deleteTexture(chroma.ctex); gl.deleteFramebuffer(chroma.cfb); gl.deleteTexture(chroma.dtex); gl.deleteFramebuffer(chroma.dfb); chroma = null; }
     fbs = [0, 1, 2].map(() => { const t = tex(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
       const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
@@ -719,16 +782,47 @@ void main(){ ivec2 q = ivec2(gl_FragCoord.xy);
     }
     return halo.tex;
   }
+  function ensureChroma(cell){
+    if (chroma && chroma.key === base.key && chroma.src === base.src && chroma.cell === cell) return chroma;
+    const cw = Math.ceil(base.w / cell), ch = Math.ceil(base.h / cell);
+    if (!chroma || chroma.cw !== cw || chroma.ch !== ch){
+      if (chroma){ gl.deleteTexture(chroma.ctex); gl.deleteFramebuffer(chroma.cfb); gl.deleteTexture(chroma.dtex); gl.deleteFramebuffer(chroma.dfb); }
+      const mk = () => {
+        const t = tex(cw, ch, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null);
+        const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        return {t, fb};
+      };
+      const a = mk(), b = mk();
+      chroma = {key: base.key, src: base.src, cell, cw, ch, ctex: a.t, cfb: a.fb, dtex: b.t, dfb: b.fb};
+    } else {
+      chroma.key = base.key; chroma.src = base.src; chroma.cell = cell;
+    }
+    const C = progs.ccoarse; gl.useProgram(C.p);
+    bind(C, "uSrc", 0, base.rgb);
+    gl.uniform1i(C.u.uW, base.w); gl.uniform1i(C.u.uH, base.h); gl.uniform1i(C.u.uCell, cell);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, chroma.cfb); gl.viewport(0, 0, cw, ch); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const B = progs.cbilat; gl.useProgram(B.p);
+    bind(B, "uCoarse", 0, chroma.ctex);
+    gl.uniform1i(B.u.uCW, cw); gl.uniform1i(B.u.uCH, ch);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, chroma.dfb); gl.viewport(0, 0, cw, ch); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return chroma;
+  }
   // draw renders the Base with recipe r onto the canvas.
   async function prepare(r){ if (r.colorFilm) await colorFilmTables(r.colorFilm.key); }
   function draw(r){
     if (!base) return false;
     uploadLuts(r);
     const haloTex = ((r.haloK > 0 || r.bloomK > 0) && r.haloRadius > 0) ? ensureHalo(r.haloRadius) : null;
+    const chObj = (r.chromaK > 0 && r.chromaCell > 0) ? ensureChroma(r.chromaCell) : null;
     const P = progs.pix, u = P.u; gl.useProgram(P.p);
     bind(P, "uRGB", 0, base.rgb); bind(P, "uAux", 1, base.aux); bind(P, "uLut", 2, luts); bind(P, "uFilm", 3, film || luts);
     bind(P, "uHalo", 7, haloTex || luts);
     bind(P, "uCurveTex", 8, (r.curveLut && curveTex) ? curveTex : luts);
+    bind(P, "uChromaDC", 9, chObj ? chObj.dtex : luts);
+    gl.uniform1f(u.uChromaK, chObj ? r.chromaK : 0);
+    gl.uniform1i(u.uChromaCell, chObj ? r.chromaCell : 1);
+    gl.uniform2i(u.uChromaSize, chObj ? chObj.cw : 1, chObj ? chObj.ch : 1);
     gl.uniform1i(u.uCurveOn, (r.curveLut && curveTex) ? 1 : 0);
     gl.uniform1f(u.uHaloK, haloTex ? (r.haloK || 0) : 0);
     gl.uniform1f(u.uBloomK, haloTex ? (r.bloomK || 0) : 0);

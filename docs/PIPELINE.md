@@ -116,7 +116,7 @@ omissions and representation, not reordering:
 | Difference | CPU | GPU |
 |------------|-----|-----|
 | Halation | R3 (`render/render.go`) | **Present** (`HALOBOX` 3-pass separable box blur cached per Base+radius in `web/gpu.js`, applied in `PIX` on unit 7 via `HaloRadius`/`HaloK`; zero overhead when off). |
-| Colour blotches | `ChromaSmooth` (`render/render.go`) | **Absent**; the recipe sets `CPU = "colour blotches"` (`render/gpu.go`) and the page falls back to the server. |
+| Colour blotches | `ChromaSmooth` (`render/render.go`) | **Present** (`CHROMACOARSE` + `CHROMABILAT` coarse-grid bilateral passes cached per Base+cell in `web/gpu.js`, applied in `PIX` on unit 9 via `ChromaK`/`ChromaCell`; zero overhead when off). |
 | Impulse clean | R16 (`render/render.go`) | **Present** (`IMPULSE` pass in `web/gpu.js`, driven by `ImpulseDev`/`ImpulseSpan` in `GPURecipe`; skipped with zero overhead when off). |
 | Fast preview | `RenderOpt(sharp=false)` skips SPP sharpening and the Sharpness slider (`render/render.go:655,658`) | No `sharp` flag: the PIX/USM/OUT chain always runs (`web/gpu.js:565-576`); the GPU is not used for the fast path. |
 | Base precision | `float32` linear pixels | Half floats in `GPUBase` (`render/gpu.go:347-373,402-404`), so the input is quantised. |
@@ -162,7 +162,7 @@ task-60's white-balance bug lived.
 | SPP sharpening | The source is a camera JPEG (`!b.Raw`) | `render/render.go:655,689` |
 | The impulse clean | ISO < 800 or a sensor other than DPM/Quattro | `render/render.go:667,698` |
 | The deferred-grain path | The view is 1:1 or not sharpened (`!film.reduced` / `!sharp`) | `render/render.go:729-731,664` |
-| GPU colour blotches (`ChromaSmooth`) | Not implemented on the GPU; the recipe sets `CPU = "colour blotches"` and the page falls back to the server | `render/gpu.go`; `web/editor.js` |
+| GPU colour blotches (`ChromaSmooth`) | Skipped with zero overhead when `ChromaSmooth == 0` | `render/gpu.go`; `web/gpu.js` |
 | The colour-film model | `Compensation.CC` is nil (no camera matrix) | `render/render.go:911-919`; the DNG/GenericFilm case uses an sRGB identity instead (`920-932`) |
 | The `rawwb:` source | `mode != "raw"` — a film or IR source already chose its mode | `main.go:936-938` |
 

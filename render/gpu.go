@@ -163,11 +163,13 @@ type GPURecipe struct {
 	HaloK      float32 `json:"haloK,omitempty"`
 	BloomK     float32 `json:"bloomK,omitempty"`
 	// Creative grading (render/grading.go) & tone curves (render/curve.go).
-	WBGain   *[3]float32 `json:"wbGain,omitempty"`
-	Split    *GPUSplit   `json:"split,omitempty"`
-	VigAmt   float32     `json:"vigAmt,omitempty"`
-	VigMid   float32     `json:"vigMid,omitempty"`
-	CurveLUT []float32   `json:"curveLut,omitempty"` // 4x256 floats (L, R, G, B) when any curve is active
+	WBGain     *[3]float32 `json:"wbGain,omitempty"`
+	Split      *GPUSplit   `json:"split,omitempty"`
+	VigAmt     float32     `json:"vigAmt,omitempty"`
+	VigMid     float32     `json:"vigMid,omitempty"`
+	CurveLUT   []float32   `json:"curveLut,omitempty"` // 4x256 floats (L, R, G, B) when any curve is active
+	ChromaK    float32     `json:"chromaK,omitempty"`  // Colour blotches strength (0..1)
+	ChromaCell int         `json:"chromaCell,omitempty"`
 	// Density filters (render/density.go): NDGain is the neutral filter's
 	// per-channel gain (1 = none); GND is a graduated filter's geometry.
 	NDGain     float32     `json:"ndGain,omitempty"`
@@ -364,10 +366,13 @@ func NewGPURecipe(b *Base, p preset.Params, c Compensation) *GPURecipe {
 	if tc := newToneCurves(p); tc.on {
 		r.CurveLUT = tc.gpuPack()
 	}
-	// Colour blotches reads a second, smoothed copy of the image: the page
-	// renders it on the CPU instead of taking another texture unit.
-	if p.ChromaSmooth > 0 {
-		r.CPU = "colour blotches"
+	if ct := chromaStrength(p.ChromaSmooth); ct > 0 {
+		sc := b.scale()
+		if sc <= 0 {
+			sc = 1
+		}
+		r.ChromaK = ct
+		r.ChromaCell = max(1, int(math.Round(chromaCellFull*sc)))
 	}
 	// Density filters: a constant gain and/or a gradient, applied after the
 	// grain exactly as renderInto does.
