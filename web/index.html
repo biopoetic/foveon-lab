@@ -9,8 +9,17 @@
 <body>
 <div id="app">
   <header>
-    <h1>FOVEON <span>LAB</span> <small id="appVersion" style="font-size:11px;font-weight:400;opacity:.6;letter-spacing:0"></small></h1>
-    <div><span id="photoTitle">No photo</span> <span id="photoInfo"></span></div>
+    <div class="brandPlate" title="Foveon Lab — 3-Layer Silicon &amp; Film Darkroom">
+      <div class="foveonPrism" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i></div>
+      <h1>FOVEON <span>LAB</span><small id="appVersion"></small></h1>
+    </div>
+    <div class="modeDeck" role="tablist" aria-label="Studio workspace">
+      <button class="modeBtn on" id="modeDevelop" title="Develop current photo in the darkroom console">Develop</button>
+      <button class="modeBtn" id="modeLooks" title="Compare SPP presets on this photo (Light Table)">Looks</button>
+      <button class="modeBtn" id="modeFilm" title="Compare physical film stocks on this photo">Film Lab</button>
+      <button class="modeBtn" id="modeCull" title="Fast cull &amp; rate view (K)">Cull</button>
+    </div>
+    <div class="telemetryWell"><span id="photoTitle">No photo</span><span id="photoInfo"></span></div>
     <div class="spacer"></div>
     <span id="updateBox" style="display:none"></span>
     <button id="updateCheck" title="Check for a new version now">⟳ Check for updates</button>
@@ -112,7 +121,7 @@
     <section id="detail">
       <div id="view">
         <div id="sourceNote"></div>
-        <div id="stage"><img id="big" alt=""><canvas id="bigGL"></canvas><img id="bigOrig" alt=""><canvas id="clipCv"></canvas><div id="splitLine" title="Drag to compare before / after"></div><div id="stageTag"></div><div id="zoomPct"></div><div id="busy">rendering…</div><div id="cropBox"><i class="nw"></i><i class="ne"></i><i class="sw"></i><i class="se"></i><i class="n"></i><i class="s"></i><i class="w"></i><i class="e"></i></div><div id="cropBar">Straighten <input type="range" id="cropAng" min="-45" max="45" step="0.1" value="0"><input type="number" id="cropAngN" min="-45" max="45" step="0.1" value="0">° Aspect <select id="cropAsp"><option value="0">Free</option><option value="orig">Original</option><option value="1.5">3:2</option><option value="1.3333">4:3</option><option value="1">1:1</option><option value="1.7778">16:9</option><option value="0.8">4:5</option><option value="0.6667">2:3</option></select><button id="cropGrid" title="Cycle crop overlay (Rule of thirds / Golden ratio / Center cross / Off)">Grid</button><button id="cropReset">Reset</button><button id="cropCancel">Cancel</button><button id="cropDone" class="primary">Done</button></div></div>
+        <div id="stage"><img id="big" alt=""><canvas id="bigGL"></canvas><img id="bigOrig" alt=""><canvas id="clipCv"></canvas><div id="splitLine" title="Drag to compare before / after"></div><div id="stageTag"></div><div id="zoomPct"></div><button id="soloExit" title="Exit Pure Photo view (L or Esc)">✕ Exit Solo (L / Esc)</button><div id="busy">rendering…</div><div id="cropBox"><i class="nw"></i><i class="ne"></i><i class="sw"></i><i class="se"></i><i class="n"></i><i class="s"></i><i class="w"></i><i class="e"></i></div><div id="cropBar">Straighten <input type="range" id="cropAng" min="-45" max="45" step="0.1" value="0"><input type="number" id="cropAngN" min="-45" max="45" step="0.1" value="0">° Aspect <select id="cropAsp"><option value="0">Free</option><option value="orig">Original</option><option value="1.5">3:2</option><option value="1.3333">4:3</option><option value="1">1:1</option><option value="1.7778">16:9</option><option value="0.8">4:5</option><option value="0.6667">2:3</option></select><button id="cropGrid" title="Cycle crop overlay (Rule of thirds / Golden ratio / Center cross / Off)">Grid</button><button id="cropReset">Reset</button><button id="cropCancel">Cancel</button><button id="cropDone" class="primary">Done</button></div></div>
         <div id="nav">
           <button id="back" style="white-space:nowrap" title="Every look, preset and film on this photo, side by side (Esc)">← Looks</button>
           <button id="prev" title="←">‹</button>
@@ -126,28 +135,57 @@
           <button id="bgBtn" title="Cycle darkroom backdrop: Black / 18% Dark Grey / Mid Grey / Light">◐</button>
           <button class="sideBtn" id="listBtn" title="Show / hide the photo list (Tab hides or shows both side panels)">◧</button>
           <button class="sideBtn" id="panelBtn" title="Show / hide the settings panel (Tab hides or shows both side panels)">◨</button>
-          <button id="fullBtn" title="Full screen: only the photo (Shift+F or F11; Esc to leave)">⛶</button>
+          <button id="fullBtn" title="Pure Photo Solo mode: hide ALL chrome and show only the photograph (L, Shift+F or F11; Esc to exit)">⛶ Solo</button>
           <button class="ai" id="aiOpen2" title="Let an AI agent pick and tune the best preset">✦ AI</button>
         </div>
       </div>
-      <div id="panel">
+      <div id="panel" data-active-st="sensor">
         <h3 id="pName"></h3>
         <div class="src" id="pSrc"></div>
-        <div class="scopeHead">
-          <button class="scopeTab on" data-scope="histo" title="RGB + luminance histogram">Histo</button>
-          <button class="scopeTab" data-scope="wave" title="Luma waveform monitor (horizontal image position vs brightness)">Wave</button>
-          <button class="scopeTab" data-scope="parade" title="RGB Parade waveform">Parade</button>
-          <span id="cursorRGB" title="Rendered RGB under the cursor"></span>
+        <div class="scopeBay">
+          <div class="scopeHead">
+            <button class="scopeTab on" data-scope="histo" title="RGB + luminance histogram">Histo</button>
+            <button class="scopeTab" data-scope="wave" title="Luma waveform monitor (horizontal image position vs brightness)">Wave</button>
+            <button class="scopeTab" data-scope="parade" title="RGB Parade waveform">Parade</button>
+            <span id="cursorRGB" title="Rendered RGB under the cursor"></span>
+          </div>
+          <canvas id="histo" width="256" height="84" title="Scope of the rendered image"></canvas>
+          <div class="clipLeds">
+            <span class="clipLed hi" id="ledHi" title="Highlight clipping warning (&gt;1%)"><i></i>HI</span>
+            <span class="clipLed lo" id="ledLo" title="Shadow crush warning (&gt;2%)"><i></i>LO</span>
+            <div class="src" id="clipInfo"></div>
+          </div>
         </div>
-        <canvas id="histo" width="256" height="80" title="Scope of the rendered image"></canvas>
-        <div class="src" id="clipInfo"></div>
         <div class="pbar"><button id="undoBtn" title="Undo the last change to this photo (Ctrl+Z)" disabled>↶ Undo</button><button id="redoBtn" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>↷ Redo</button><button id="copyLook" title="Copy current look settings (Ctrl+Shift+C)">Copy</button><button id="pasteLook" title="Paste copied look settings (Ctrl+Shift+V)" disabled>Paste</button><button id="reset" title="Undo every change to this preset">Reset</button><button id="saveEdits" title="Save these settings to this folder's FoveonLab_Edits.json sidecar">Remember</button><button id="save" class="primary">Save preset</button></div>
-        <div class="grp" data-g="tone"><div class="gh"><span class="chev">▾</span><span class="gt">Tone</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="signalFlow" id="signalFlow" role="tablist" aria-label="Optical signal chain">
+          <button class="sfBtn on" data-st="sensor" title="1 · Sensor, SPP Tone, Colour, Detail, Geometry &amp; Snapshots"><i></i><span>1</span><b>Sensor</b></button>
+          <button class="sfBtn" data-st="glass" title="2 · Optical Glass Filters, Infrared &amp; Layer Mix"><i></i><span>2</span><b>Glass</b></button>
+          <button class="sfBtn" data-st="film" title="3 · Film Magazine, Grain, Halation, Bloom &amp; Darkroom"><i></i><span>3</span><b>Film</b></button>
+          <button class="sfBtn" data-st="darkroom" title="4 · Monochrome, Split Toning &amp; Vignette"><i></i><span>4</span><b>Grade</b></button>
+          <button class="sfBtn" data-st="output" title="5 · Export, LUTs, XMP &amp; SPP Hand-off"><i></i><span>5</span><b>Output</b></button>
+        </div>
+        <div class="siliconCard" id="siliconCard" data-st="sensor" title="Foveon X3 vertical silicon stack: every pixel captures Blue (0.2 µm), Green (0.6 µm), and Red (2.0 µm) without Bayer interpolation.">
+          <div class="silHead"><span>FOVEON X3 SILICON STACK</span><b id="silPath">RAW → SPP</b></div>
+          <div class="silLayers">
+            <div class="silL b"><span>TOP · B</span><i>0.2 µm</i></div>
+            <div class="silL g"><span>MID · G</span><i>0.6 µm</i></div>
+            <div class="silL r"><span>BOT · R</span><i>2.0 µm</i></div>
+          </div>
+        </div>
+        <div class="glassTray" id="glassTray" data-st="glass">
+          <div class="silHead"><span>OPTICAL GLASS DISC TRAY</span><b id="glassActive">CLEAR</b></div>
+          <div class="glassDiscs" id="glassDiscs"></div>
+        </div>
+        <div class="filmRackCard" id="filmRackCard" data-st="film">
+          <div class="silHead"><span>FILM MAGAZINE</span><input type="search" id="filmRackSearch" placeholder="Filter 106 stocks…" style="width:130px;padding:2px 6px;font-size:11px"></div>
+          <div class="filmRack" id="filmRack"></div>
+        </div>
+        <div class="grp" data-g="tone" data-st="sensor"><div class="gh"><span class="chev">▾</span><span class="gt">Tone</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-tone">
             <div class="row" id="maxDetailRow"><label class="chk" title="Develops from the raw sensor layers and rebuilds highlights where one or two layers clipped but another still holds detail, then opens the deep shadows a little, down to the noise. The rest of the picture stays as the normal development. It always decodes the raw data, so the first view of a photo takes longer."><input type="checkbox" id="maxDetail"> Recover highlights (Max Detail)</label></div>
           </div>
         </div>
-        <div class="grp" data-g="colour"><div class="gh"><span class="chev">▾</span><span class="gt">Colour</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="colour" data-st="sensor"><div class="gh"><span class="chev">▾</span><span class="gt">Colour</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-colour">
         <div class="row"><button id="wbPick" title="Click a neutral grey area on the photo to balance Temperature and Tint">💧 WB Eyedropper</button></div>
         <div class="row"><div class="lab">Color mode <span id="modeNote"></span></div>
@@ -158,7 +196,7 @@
           <div class="src" id="wbNote"></div>
           </div>
         </div>
-        <div class="grp" data-g="mono"><div class="gh"><span class="chev">▾</span><span class="gt">Monochrome</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="mono" data-st="darkroom"><div class="gh"><span class="chev">▾</span><span class="gt">Monochrome</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-mono">
         <div class="row"><label class="chk" title="Black and white, with Sigma Photo Pro's Monochrome tab: a colour mixer, SPP's nine toning presets, its Shading Effect and its Film Grain. A film in Film &amp; Darkroom overrides this whole section."><input type="checkbox" id="mono"> Monochrome</label></div>
         <div class="src" id="monoNote"></div>
@@ -183,13 +221,13 @@
         <div class="row" data-k="monoGrainRough"><div class="lab"><span>Grain roughness</span><b title="double-click = reset">0.50</b></div><input type="range" min="0" max="1" step="0.01"></div>
           </div>
         </div>
-        <div class="grp" data-g="detail"><div class="gh"><span class="chev">▾</span><span class="gt">Detail &amp; noise</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="detail" data-st="sensor"><div class="gh"><span class="chev">▾</span><span class="gt">Detail &amp; noise</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-detail">
           <div class="row" id="nrRow"><label class="chk" id="nrLab" title="Foveon noise reduction for previews and exports made from the raw data (Accurate mode, high-ISO files, raw DNG). Low is the default (it calms colour noise and keeps the grain and fine detail); Full smooths more.">Noise reduction <select id="nr"><option value="10">Full</option><option value="6">Medium</option><option value="3" selected>Low</option><option value="0">Off</option></select></label></div>
           <div class="row" id="csRow"><label class="chk" title="The colour space of JPEG and TIFF exports. sRGB is right for the web and most screens; Display P3 and Adobe RGB keep wider colour for modern displays and editing. The profile is embedded, so every viewer reads the colours right. DNG keeps its own colour data.">Colour space <select id="cspace"><option value="srgb" selected>sRGB</option><option value="p3">Display P3</option><option value="apple">Apple RGB</option><option value="adobe">Adobe RGB (1998)</option><option value="colormatch">ColorMatch RGB</option><option value="prophoto">ProPhoto RGB</option></select></label></div>
           </div>
         </div>
-        <div class="grp" data-g="layer"><div class="gh"><span class="chev">▾</span><span class="gt">Layer filter</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="layer" data-st="glass"><div class="gh"><span class="chev">▾</span><span class="gt">Layer filter</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-layer">
         <div class="row"><div class="lab">Lens filter or layer mix <span class="dim" title="Foveon Lab only. Lens filters are simulated from first principles: each sensor generation's layer sensitivities are modelled from silicon's light absorption and fitted to the camera's own colour matrix, and the filter's transmission spectrum is applied to them. The layer sliders set a gain per sensor layer (in Monochrome: how the three layers mix into grey; the top layer alone is the cleanest at high ISO). Not saved into presets or .cube LUTs.">ⓘ</span></div>
           <select id="layerPreset" style="width:100%">
@@ -204,7 +242,7 @@
         </div>
           </div>
         </div>
-        <div class="grp" data-g="film"><div class="gh"><span class="chev">▾</span><span class="gt">Film &amp; Darkroom</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="film" data-st="film"><div class="gh"><span class="chev">▾</span><span class="gt">Film &amp; Darkroom</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-film">
         <div class="row"><div class="lab">Film stock <span class="dim" title="Foveon Lab only. A black-and-white or slide film uses its maker's published RMS granularity, with the document in the tooltip. Every colour negative is estimated on one scale from its ISO and grain class, because the makers' RMS and PGI numbers cannot be compared directly; that G is a rendered look on a screen, not the published negative number, and the published RMS or PGI is still shown beside it. A film whose maker publishes no number carries an estimate, marked (estimated).">(grain from its data sheet or the one colour-negative scale)</span></div>
           <select id="filmStock" style="width:100%"><option value="">None (set the grain by hand)</option></select>
@@ -268,10 +306,10 @@
         </div>
           </div>
         </div>
-        <div class="grp" data-g="grading"><div class="gh"><span class="chev">▾</span><span class="gt">Grading &amp; Vignette</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="grading" data-st="darkroom"><div class="gh"><span class="chev">▾</span><span class="gt">Grading &amp; Vignette</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-grading"></div>
         </div>
-        <div class="grp" data-g="geometry"><div class="gh"><span class="chev">▾</span><span class="gt">Geometry</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="geometry" data-st="sensor"><div class="gh"><span class="chev">▾</span><span class="gt">Geometry</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-geometry">
         <div class="row" title="Rotate this photo (saved with it, like the crop; applies to every preset and export). [ and ] turn by 90°.">
           <div class="lab"><span>Rotate (this photo)</span><b id="rotVal">0°</b></div>
@@ -280,7 +318,7 @@
         </div>
           </div>
         </div>
-        <div class="grp" data-g="snapshots"><div class="gh"><span class="chev">▾</span><span class="gt">Snapshots &amp; History</span><i class="gdot"></i><button class="greset">↺</button></div>
+        <div class="grp" data-g="snapshots" data-st="sensor"><div class="gh"><span class="chev">▾</span><span class="gt">Snapshots &amp; History</span><i class="gdot"></i><button class="greset">↺</button></div>
           <div class="gb" id="g-snapshots">
             <div style="display:flex;gap:5px"><input type="text" id="snapName" placeholder="Snapshot name…" style="flex:1;min-width:0;padding:4px 7px;font-size:12px"><button id="snapAdd" title="Save current look as a named snapshot in this folder's sidecar">+ Save</button></div>
             <div class="snapList" id="snapList"></div>
@@ -288,7 +326,7 @@
             <div class="histList" id="histList"></div>
           </div>
         </div>
-        <div class="grp" data-g="export"><div class="gh"><span class="chev">▾</span><span class="gt">Export</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="export" data-st="output"><div class="gh"><span class="chev">▾</span><span class="gt">Export</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-export">
         <div class="row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--dim)">
           <label>JPEG <select id="expQuality" title="JPEG compression quality"><option value="95" selected>95%</option><option value="90">90%</option><option value="85">85%</option><option value="100">100%</option></select></label>
@@ -311,7 +349,7 @@
         </div>
           </div>
         </div>
-        <div class="grp" data-g="keys"><div class="gh"><span class="chev">▾</span><span class="gt">Keyboard shortcuts</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
+        <div class="grp" data-g="keys" data-st="output"><div class="gh"><span class="chev">▾</span><span class="gt">Keyboard shortcuts</span><i class="gdot" title="Changed in this group"></i><button class="greset" title="Reset this group to the preset">↺</button></div>
           <div class="gb" id="g-keys">
         <div class="kbd">
           <code>K</code> cull · <code>1</code>–<code>5</code> rate · <code>X</code> reject · <code>U</code> clear · arrows move<br>

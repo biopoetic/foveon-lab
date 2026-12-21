@@ -605,7 +605,10 @@ function afterBig(){
   if (VIEW.clip) paintClipOverlay(SCOPE_BUF);
   const n = px.length / 4;
   drawScope();
-  $("#clipInfo").textContent = `Clipped highlights ${(100*hi/n).toFixed(1)}% · crushed shadows ${(100*lo/n).toFixed(1)}%`;
+  const hiPct = 100 * hi / n, loPct = 100 * lo / n;
+  $("#ledHi")?.classList.toggle("hot", hiPct >= 1.0);
+  $("#ledLo")?.classList.toggle("hot", loPct >= 2.0);
+  $("#clipInfo").textContent = `HI ${hiPct.toFixed(1)}% · LO ${loPct.toFixed(1)}%`;
   setView();
 }
 

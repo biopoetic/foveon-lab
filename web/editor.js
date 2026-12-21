@@ -14,6 +14,132 @@ const GROUPS = {
 };
 const GROUPS_CLOSED = new Set(store.get("groupsClosed", ["keys", "snapshots", "grading"]));
 
+function paintFader(inp){
+  if (!inp) return;
+  const min = parseFloat(inp.min), max = parseFloat(inp.max), val = parseFloat(inp.value);
+  if (!isFinite(min) || !isFinite(max) || max <= min) return;
+  const pct = Math.max(0, Math.min(100, (val - min) / (max - min) * 100));
+  if (min < 0 && max > 0){
+    const z = (-min) / (max - min) * 100;
+    const lo = Math.min(z, pct), hi = Math.max(z, pct);
+    inp.style.setProperty("--track", `linear-gradient(90deg,var(--well) ${lo.toFixed(1)}%,var(--accent) ${lo.toFixed(1)}%,var(--accent) ${hi.toFixed(1)}%,var(--well) ${hi.toFixed(1)}%)`);
+  } else {
+    inp.style.setProperty("--track", `linear-gradient(90deg,var(--accent) 0%,var(--accent) ${pct.toFixed(1)}%,var(--well) ${pct.toFixed(1)}%,var(--well) 100%)`);
+  }
+}
+function paintAllFaders(){
+  document.querySelectorAll('#panel input[type="range"]').forEach(paintFader);
+}
+function syncModeDeck(){
+  const cull = typeof CULL !== "undefined" && CULL.on;
+  const det = !cull && $("#detail")?.classList.contains("on");
+  const film = !cull && !det && !!S.filmTab;
+  const looks = !cull && !det && !film;
+  $("#modeDevelop")?.classList.toggle("on", det);
+  $("#modeLooks")?.classList.toggle("on", looks);
+  $("#modeFilm")?.classList.toggle("on", film);
+  $("#modeCull")?.classList.toggle("on", cull);
+}
+
+function setStation(st){
+  const panel = $("#panel");
+  if (!panel) return;
+  panel.dataset.activeSt = st;
+  store.set("station", st);
+  document.querySelectorAll("#signalFlow .sfBtn").forEach(b => b.classList.toggle("on", b.dataset.st === st));
+  if (st === "film") paintFilmRack();
+  if (st === "glass") paintGlassDiscs();
+  // Ensure the primary module in the chosen station is open so the user sees controls immediately.
+  const firstOpen = {sensor: "tone", glass: "layer", film: "film", darkroom: "grading", output: "export"}[st];
+  const grp = firstOpen && document.querySelector(`#panel .grp[data-g="${firstOpen}"]`);
+  if (grp && grp.classList.contains("closed")){
+    grp.classList.remove("closed");
+    GROUPS_CLOSED.delete(firstOpen);
+  }
+}
+
+const GLASS_PRESETS = [
+  {id: "", label: "Clear", col: "radial-gradient(circle at 35% 30%,#eef6ff33,#222a3888)"},
+  {id: "yellow", label: "Yell 8", col: "radial-gradient(circle at 35% 30%,#fff48a,#c9a212)"},
+  {id: "orange", label: "Orng 21", col: "radial-gradient(circle at 35% 30%,#ffb347,#c8560a)"},
+  {id: "red", label: "Red 25", col: "radial-gradient(circle at 35% 30%,#ff6060,#9a1010)"},
+  {id: "green", label: "Grn 11", col: "radial-gradient(circle at 35% 30%,#88e898,#1e7a34)"},
+  {id: "blue", label: "Blue 47", col: "radial-gradient(circle at 35% 30%,#70b8ff,#174b9e)"},
+  {id: "ir-ir590", label: "OG590 IR", col: "radial-gradient(circle at 35% 30%,#ff5533,#5c0814)"},
+  {id: "ir-ir720", label: "RG715 IR", col: "radial-gradient(circle at 35% 30%,#781828,#140408)"},
+];
+function paintGlassDiscs(){
+  const box = $("#glassDiscs");
+  if (!box) return;
+  const cur = S.params?.filter || "";
+  const active = GLASS_PRESETS.find(g => g.id === cur);
+  if ($("#glassActive")) $("#glassActive").textContent = active ? active.label.toUpperCase() : (cur ? cur.toUpperCase() : "CLEAR");
+  box.innerHTML = GLASS_PRESETS.map(g =>
+    `<button class="gDisc${cur === g.id ? " on" : ""}" data-fid="${esc(g.id)}" title="Mount ${esc(g.label)} optical filter"><span class="lens" style="background:${g.col}"></span><span>${esc(g.label)}</span></button>`
+  ).join("");
+  box.querySelectorAll(".gDisc").forEach(btn => {
+    btn.onclick = () => {
+      S.params.filter = btn.dataset.fid;
+      syncSliders(); scheduleRender(); paintGlassDiscs();
+    };
+  });
+}
+
+function filmBrandColor(name, kind){
+  const n = (name || "").toLowerCase();
+  if (n.includes("kodak") || n.includes("portra") || n.includes("ektar") || n.includes("gold") || n.includes("tri-x") || n.includes("t-max")) return "#f0b342";
+  if (n.includes("fuji") || n.includes("velvia") || n.includes("provia") || n.includes("superia") || n.includes("acros")) return "#3ec985";
+  if (n.includes("ilford") || n.includes("hp5") || n.includes("fp4") || n.includes("delta")) return "#c6cedc";
+  if (n.includes("cinestill")) return "#e64e4e";
+  if (n.includes("agfa")) return "#ff7847";
+  return kind === "bw" ? "#9aa3b5" : "#56b8ff";
+}
+function paintFilmRack(){
+  const box = $("#filmRack");
+  if (!box || !FILMS.length) return;
+  const q = ($("#filmRackSearch")?.value || "").trim().toLowerCase();
+  const cur = S.params?.film || "";
+  const items = FILMS.map((f, i) => ({f, i})).filter(({f}) =>
+    !q || `${f.name} ${f.kind} ${f.iso}`.toLowerCase().includes(q)
+  );
+  let html = `<button class="fCart${!cur ? " on" : ""}" data-fi="-1" style="--cart-col:#59637a"><span class="fn">None (Digital / SPP)</span><span class="fm"><span>BYPASS</span><span>RAW</span></span></button>`;
+  html += items.slice(0, 60).map(({f, i}) => {
+    const col = filmBrandColor(f.name, f.kind);
+    const k = f.kind === "bw" ? "B&W" : f.kind === "slide" ? "SLIDE" : "NEG";
+    return `<button class="fCart${cur === f.name ? " on" : ""}" data-fi="${i}" style="--cart-col:${col}" title="${esc(f.name)}"><span class="fn">${esc(f.name)}</span><span class="fm"><span>${k}</span><span>ISO ${f.iso || "—"}</span></span></button>`;
+  }).join("");
+  box.innerHTML = html;
+  box.querySelectorAll(".fCart").forEach(btn => {
+    btn.onclick = () => {
+      const idx = +btn.dataset.fi;
+      useFilm(idx < 0 ? null : FILMS[idx]);
+      paintFilmRack();
+    };
+  });
+}
+
+function syncSignalFlow(){
+  const stGroups = {
+    sensor: ["tone", "colour", "detail", "geometry"],
+    glass: ["layer"],
+    film: ["film"],
+    darkroom: ["mono", "grading"],
+    output: [],
+  };
+  for (const [st, gs] of Object.entries(stGroups)){
+    const ch = gs.some(g => document.querySelector(`#panel .grp[data-g="${g}"]`)?.classList.contains("changed"));
+    document.querySelector(`#signalFlow .sfBtn[data-st="${st}"]`)?.classList.toggle("changed", ch);
+  }
+  const sp = $("#silPath");
+  if (sp && S.photo){
+    const src = S.photo.kind === "dng" ? "DNG" : (ACC.on ? "RAW 3-LAYER" : "CAM JPEG");
+    const dst = (S.params?.filter || "").startsWith("ir-") ? "IR STACK" : (S.params?.film ? S.params.film.toUpperCase() : "SPP NEUTRAL");
+    sp.textContent = `${src} → ${dst}`;
+  }
+  paintGlassDiscs();
+  if ($("#panel")?.dataset.activeSt === "film") paintFilmRack();
+}
+
 function buildSliders(){
   // Each slider goes into its group: first in the group, except the layer
   // sliders, which follow the layer filter menu.
@@ -802,6 +928,8 @@ function syncSliders(){
   $("#modeNote").textContent = [4,6,7].includes(m) ? "" : `(code ${m})`;
   $("#wbNote").textContent = `WhiteBalance ${S.params.whiteBalance} · ColorTemp ${S.params.colorTemp || "none"} (saved with the preset, not used in the preview)`;
   updateIRNote();
+  paintAllFaders();
+  syncSignalFlow();
 }
 
 function current(){ return S.idx >= 0 ? S.list[S.idx] : null; }
@@ -829,6 +957,7 @@ function openDetail(i, noRender){
   $("#dName").textContent = p ? `${i+1}/${S.list.length} · ${p.name}` : $("#pName").textContent;
   $("#gridView").style.display = "none";
   $("#detail").classList.add("on");
+  syncModeDeck();
   syncSliders();
   if (!noRender){ histTick(); renderBig(); }
 }
@@ -840,6 +969,7 @@ function closeDetail(keepView){
   if (ZOOM.on){ ZOOM.on = false; $("#stage").classList.remove("zoomed"); $("#zoomBtn")?.classList.remove("on"); $("#big").style.width = ""; }
   $("#detail").classList.remove("on");
   $("#gridView").style.display = "";
+  syncModeDeck();
   drawGrid();
   const t = document.querySelector(`.tile[data-i="${S.idx}"]`); t?.scrollIntoView({block:"center"});
 }

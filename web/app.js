@@ -591,8 +591,31 @@ function bind(){
   $("#photoSearch").oninput = applyCullFilters;
   $("#photoSort").onchange = () => { store.set("photoSort", $("#photoSort").value); renderPhotoList(); };
   $("#photoSort").value = store.get("photoSort", "folder");
-  $("#tabLooks").onclick = () => { S.filmTab = false; drawGrid(); };
-  $("#tabFilm").onclick = () => { S.filmTab = true; drawGrid(); };
+  $("#tabLooks").onclick = () => { S.filmTab = false; drawGrid(); syncModeDeck(); };
+  $("#tabFilm").onclick = () => { S.filmTab = true; drawGrid(); syncModeDeck(); };
+  $("#modeDevelop").onclick = () => {
+    if (CULL.on) cullClose(true);
+    if (!$("#detail").classList.contains("on")) openDetail(S.idx >= 0 ? S.idx : -1);
+    syncModeDeck();
+  };
+  $("#modeLooks").onclick = () => {
+    if (CULL.on) cullClose(true);
+    S.filmTab = false;
+    if ($("#detail").classList.contains("on")) closeDetail(); else drawGrid();
+    syncModeDeck();
+  };
+  $("#modeFilm").onclick = () => {
+    if (CULL.on) cullClose(true);
+    S.filmTab = true;
+    if ($("#detail").classList.contains("on")) closeDetail(); else drawGrid();
+    syncModeDeck();
+  };
+  $("#modeCull").onclick = () => { if (!CULL.on) cullOpen(); syncModeDeck(); };
+  $("#panel").addEventListener("input", e => { if (e.target.type === "range") paintFader(e.target); });
+  document.querySelectorAll("#signalFlow .sfBtn").forEach(b => b.onclick = () => { setStation(b.dataset.st); b.blur(); });
+  $("#filmRackSearch").oninput = paintFilmRack;
+  $("#soloExit").onclick = () => { if (document.body.classList.contains("full")) toggleFull(); };
+  setStation(store.get("station", "sensor"));
   $("#welcomePick").onclick = chooseFirstFolder;
   $("#welcomeCard").onclick = importFromCard;
   $("#export").onclick = () => exportImage("jpeg");
@@ -772,7 +795,13 @@ function bind(){
     // ↑/↓ = previous/next photo, ←/→ = previous/next preset (in the grid
     // ←/→ opens the editor on the first/last preset).
     if ((e.key === "F" || e.key === "f") && e.shiftKey && !e.ctrlKey && !e.metaKey){ e.preventDefault(); toggleFull(); return; }
+    if ((e.key === "l" || e.key === "L") && !e.ctrlKey && !e.metaKey && !e.altKey && inDetail){ e.preventDefault(); toggleFull(); return; }
     if (e.key === "F11"){ e.preventDefault(); toggleFull(); return; }
+    if (inDetail && /^[1-5]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey){
+      e.preventDefault();
+      setStation(["sensor","glass","film","darkroom","output"][+e.key - 1]);
+      return;
+    }
     if (e.key === "Escape" && document.body.classList.contains("full")){ e.preventDefault(); toggleFull(); return; }
     if ((e.key === "k" || e.key === "K") && !e.ctrlKey && !e.metaKey && !e.altKey && S.photo){ e.preventDefault(); cullOpen(); return; }
     if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !$("#detail").classList.contains("on") && !e.shiftKey){ e.preventDefault(); $("#settingsDlg").classList.add("on"); return; }
@@ -812,7 +841,7 @@ function bind(){
   $("#favOnly").onchange = e => { store.set("favOnly", e.target.checked); applyFavFilter(); };
   applyFavFilter();
   sidesInit();
-  filmsInit().then(() => { if (S.filmTab) drawGrid(); }); papersInit(); filtersInit();
+  filmsInit().then(() => { if (S.filmTab) drawGrid(); paintFilmRack(); }); papersInit(); filtersInit();
   updateInit();
   setInterval(updateInit, 6 * 3600 * 1000);
   // Deep link: ?photo=<id or file name>&groups=SLIDE,BW&q=velvia&tile=400

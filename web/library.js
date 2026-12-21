@@ -548,6 +548,7 @@ function cullOpen(){
   $("#detail").classList.remove("on");
   $("#cullView").classList.add("on");
   $("#cullToggle").classList.add("on");
+  if (typeof syncModeDeck === "function") syncModeDeck();
   cullGo();
 }
 function cullClose(skipSelect){
@@ -556,6 +557,7 @@ function cullClose(skipSelect){
   $("#cullView").classList.remove("on");
   $("#gridView").style.display = "";
   $("#cullToggle").classList.remove("on");
+  if (typeof syncModeDeck === "function") syncModeDeck();
   if (!skipSelect){ if (S.photo) selectPhoto(S.photo.id); else drawGrid(); }
 }
 function cullGo(keep){
