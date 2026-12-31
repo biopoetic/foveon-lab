@@ -701,9 +701,27 @@ func irLayers(ph *Photo, p preset.Params) bool {
 // developed with that balance and the film sees balanced light. Without it
 // the film branch would keep only the as-shot Auto balance: the measured
 // model (which holds SPP's WhiteBalance mapping) is off under a colour film.
+// rawBaseSlideScale reports whether a colour slide on ph should run from the
+// RawBase-corrected linear sRGB base (with the returned mid-grey exposure scale)
+// rather than rawlayers:film. On bodies whose RawBase corrects a large green
+// cast in the raw decode (SD15: a* +30.5, DP: a* +16.3), bypassing RawBase
+// feeds green-shifted layers straight into the slide film.
+func rawBaseSlideScale(ph *Photo, p preset.Params) (float64, bool) {
+	if ph == nil || ph.Kind != "x3f" || ph.Unsupported != "" || irLayers(ph, p) {
+		return 0, false
+	}
+	if !render.IsColorFilm(p.Film) || render.IsColorNegative(p.Film) || render.IsScanPaper(p.Paper) {
+		return 0, false
+	}
+	return render.RawBaseSlideScale(calibGroup(ph), wbDesc(ph))
+}
+
 func layersSource(ph *Photo, p preset.Params) (string, bool) {
 	if irLayers(ph, p) {
 		return p.Filter, true
+	}
+	if _, ok := rawBaseSlideScale(ph, p); ok {
+		return "", false
 	}
 	if render.IsColorFilm(p.Film) && goRaw && ph.Kind == "x3f" && ph.Unsupported == "" && rawDecodable(ph.props) {
 		// A scan starts from the same linear-sRGB base as the no-film render:

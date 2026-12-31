@@ -93,6 +93,9 @@ func (s *server) developSource(ctx context.Context, ph *Photo, p preset.Params, 
 		// A colour film's @wb suffix developed the layers with the preset's
 		// balance already.
 		wbDeveloped = modeDevelopedWB(lf)
+	} else if sc, ok := rawBaseSlideScale(ph, p); ok {
+		c.GenericFilm = true
+		c.FilmScale = sc
 	}
 	c.WBDeveloped = wbDeveloped
 	// The lab's exposure, measured as the preview measures it (negAuto), so

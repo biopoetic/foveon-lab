@@ -991,6 +991,11 @@ func (s *server) renderBase(w http.ResponseWriter, r *http.Request) (*render.Bas
 	}
 	if strings.HasPrefix(mode, "rawlayers:") {
 		comp = layerCompensation(comp)
+	} else if sc, ok := rawBaseSlideScale(ph, p); ok {
+		comp.GenericFilm = true
+		if mode == "raw" || strings.HasPrefix(mode, "rawwb:") {
+			comp.FilmScale = sc
+		}
 	}
 	comp.WBDeveloped = modeDevelopedWB(mode)
 	if render.IsScanPaper(p.Paper) {

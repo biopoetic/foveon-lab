@@ -40,6 +40,21 @@ func TestFilmWBSourceSelection(t *testing.T) {
 			t.Errorf("%s: layersSource = %q,%v, want %q,%v", c.name, got, ok, c.want, c.ok)
 		}
 	}
+	// SD15 colour slides route through the RawBase-corrected linear sRGB base
+	// (not rawlayers:film) because SD15's pre-RawBase raw decode carries a
+	// large green cast (RawBase a* +30.5 at mid-grey). Negatives and Merrill
+	// slides keep rawlayers:film.
+	sd15 := &Photo{Kind: "x3f", Camera: "SD15", props: map[string]string{"CAMMODEL": "SIGMA SD15", "WB_DESC": "Auto"}}
+	if got, ok := layersSource(sd15, preset.Params{Film: "Kodak Ektachrome E100G"}); ok || got != "" {
+		t.Errorf("SD15 slide layersSource = %q,%v, want \"\",false", got, ok)
+	}
+	if got, ok := layersSource(sd15, preset.Params{Film: "Kodak Portra 400"}); !ok || got != "film" {
+		t.Errorf("SD15 negative layersSource = %q,%v, want \"film\",true", got, ok)
+	}
+	merrill := &Photo{Kind: "x3f", Camera: "SD1", props: map[string]string{"CAMMODEL": "SIGMA SD1 Merrill", "WB_DESC": "Auto"}}
+	if got, ok := layersSource(merrill, preset.Params{Film: "Kodak Ektachrome E100G"}); !ok || got != "film" {
+		t.Errorf("Merrill slide layersSource = %q,%v, want \"film\",true", got, ok)
+	}
 }
 
 // Task 60: guards splitFilterWB and modeDevelopedWB, the film/WB spec split.
