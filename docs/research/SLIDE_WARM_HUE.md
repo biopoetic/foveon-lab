@@ -115,3 +115,34 @@ Median CIELAB hue (deg, coloured pixels `C* > 10`), hue delta vs Neutral, and me
 - `TestRawBaseSlideScale` & `TestFilmWBSourceSelection`: PASS.
 - `gofmt`, `go vet ./...`, `go test ./... -short`: PASS.
 - `go run . spp-check -compare docs/spp-check.json`: unchanged (`6.431`, 0 better, 0 worse).
+
+## Review and correction (2026-12-31, after v0.6.1)
+
+The RawBase finding stands: on SD15 and DP the raw layers carry a large green
+cast the base's matrix removes, so exposing a slide from `rawlayers:film`
+turned warm scenes olive. Measured on the 17 SD15 photos in the owner's
+library (E100G, median hue of coloured pixels vs the neutral render):
+v0.6.0 44 deg, v0.6.1 11 deg.
+
+What the v0.6.1 route got wrong. It fed the film the base's output, which has
+SPP's tone curve in it (mid-grey Y 0.29 instead of 0.128, and white from a
+scene value of 0.4). Measured on the same photos, median luma 56 against 50,
+clipped highlights 13.1% against 1.2% in v0.6.0 (22.5% against 0.1% on the
+daylight frame SDIM1261). Its mid-grey scale also came from an input that is
+not neutral on these bodies (the decode's neutral is R 0.66 / G 1 / B 0.76).
+
+Correction. A colour slide on these bodies now develops the raw with the
+base's colour matrix only (`RawCorrection.ApplyLinear`, source mode
+`rawslide`, pseudo-filter `slide`): no tone curve, no hue stage, decode
+clipped to white as the layers path does. The scale puts a neutral mid-grey
+at `sensorGrey`, not 0.18: measured on all 29 slides, the sRGB-fitted film
+prints a mid-grey as mid-grey for an input of 0.128 (the Merrill path at its
+own mid-grey and the sRGB path at 0.128 both give Y 0.185); an input of 0.18
+prints it 0.8 stop too bright. That also holds for DNG and any other
+`GenericFilm` source, which is exposed 0.8 stop hot today; not changed here.
+
+Result on the 17 photos (E100G): median hue shift 44 -> 11 -> 7 deg, clipped
+13.1% (v0.6.1) -> 9.4%, median luma 56 -> 55 (v0.6.0: 50). Clipped highlights
+stay above v0.6.0's 1.2% because the neutral render itself clips 11-14% of
+these frames. Merrill, Quattro, SD14, SD9 and SD10 render byte-identically to
+v0.6.0; SD15, DP1S, DP2 and DP2X change, as intended.

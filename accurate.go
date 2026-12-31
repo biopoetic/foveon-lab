@@ -396,7 +396,7 @@ func rawLinearFor(ph *Photo, maxW int, color, irFilter string) (*render.Linear, 
 		// wbName: the user chose this camera white balance. The DP2 balance
 		// corrects the as-shot Auto development; applying it here would pull
 		// the chosen balance back towards the camera JPEG.
-		rawCorrectWith(ph, l, wbName == "")
+		rawCorrectWithMode(ph, l, wbName == "", irFilter == "slide")
 	}
 	// Single-pixel impulse dots that survived the denoiser are removed on
 	// the finished frame in render.ImpulseClean (render/render.go), where
@@ -416,6 +416,12 @@ func rawCorrect(ph *Photo, l *render.Linear) {
 // WhiteBalance code) is the user's balance, and the camera-JPEG correction
 // must not pull it back to the as-shot colour.
 func rawCorrectWith(ph *Photo, l *render.Linear, balance bool) {
+	rawCorrectWithMode(ph, l, balance, false)
+}
+
+// rawCorrectWithMode: linear=true takes the base's colour matrix only, as a
+// slide film's scene-linear source (render.ApplyLinear).
+func rawCorrectWithMode(ph *Photo, l *render.Linear, balance, linear bool) {
 	c := rawCorrectionFor(ph)
 	if c == nil {
 		return
@@ -440,7 +446,11 @@ func rawCorrectWith(ph *Photo, l *render.Linear, balance bool) {
 		}
 	}
 	lap("mono layers")
-	c.Apply(l)
+	if linear {
+		c.ApplyLinear(l)
+	} else {
+		c.Apply(l)
+	}
 	lap("correct matrix")
 	if balance {
 		rawJPEGBalance(ph, l)
@@ -714,6 +724,19 @@ func rawBaseSlideScale(ph *Photo, p preset.Params) (float64, bool) {
 		return 0, false
 	}
 	return render.RawBaseSlideScale(calibGroup(ph), wbDesc(ph))
+}
+
+// slideSource is the pseudo-filter of a colour slide's scene-linear raw
+// development ("slide"), for the bodies rawBaseSlideScale covers and no
+// preset camera white balance.
+func slideSource(ph *Photo, p preset.Params) (string, bool) {
+	if _, ok := rawBaseSlideScale(ph, p); !ok || cameraWBName(p.WhiteBalance) != "" {
+		return "", false
+	}
+	if !goRaw || !rawDecodable(ph.props) {
+		return "", false
+	}
+	return "slide", true
 }
 
 func layersSource(ph *Photo, p preset.Params) (string, bool) {

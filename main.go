@@ -643,6 +643,9 @@ func (s *server) sourceAs(ph *Photo, mode string) (*render.Linear, error) {
 			}
 			return rawLinear(ph, sourceW, "sRGB")
 		}
+		if mode == "rawslide" {
+			return rawLinearFor(ph, sourceW, "sRGB", "slide")
+		}
 		if mode == "rawmaxdetail" {
 			return rawMaxDetail(ph, sourceW, defaultNR)
 		}
@@ -700,6 +703,8 @@ func (s *server) fullGeo(ph *Photo, mode string, g render.Geometry) (*render.Lin
 			src, err = rawLinearFor(ph, 0, "sRGB", irFilter)
 		case wb:
 			src, err = rawLinearFor(ph, 0, "sRGB", wbFilter)
+		case mode == "rawslide":
+			src, err = rawLinearFor(ph, 0, "sRGB", "slide")
 		case mode == "rawmaxdetail":
 			src, err = rawMaxDetail(ph, 0, defaultNR)
 		case mode == "raw" && ph.RawDecoded && !ph.rawFailed.Load():
@@ -952,6 +957,10 @@ func (s *server) renderBase(w http.ResponseWriter, r *http.Request) (*render.Bas
 		mode = s.sourceMode(ph)
 	} else if lf, ok := layersSource(ph, p); ok {
 		mode = "rawlayers:" + lf
+	} else if _, ok := slideSource(ph, p); ok {
+		// Like a layers source: a colour film develops the raw, whatever the
+		// page is showing while the decode finishes.
+		mode = "rawslide"
 	} else if wf, ok := wbSource(ph, p); ok && mode == "raw" {
 		mode = "rawwb:" + wf
 	}

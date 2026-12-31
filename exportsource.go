@@ -62,6 +62,9 @@ func (s *server) developSource(ctx context.Context, ph *Photo, p preset.Params, 
 		color := rawExportColor(denoise)
 		wf, _ := wbSource(ph, p)
 		wbDeveloped = wf != ""
+		if sw, ok := slideSource(ph, p); ok {
+			wf, wbDeveloped = sw, false
+		}
 		l, err := rawLinearFor(ph, 0, color, wf)
 		if err != nil {
 			return nil, p, render.Compensation{}, md, err
@@ -96,6 +99,9 @@ func (s *server) developSource(ctx context.Context, ph *Photo, p preset.Params, 
 	} else if sc, ok := rawBaseSlideScale(ph, p); ok {
 		c.GenericFilm = true
 		c.FilmScale = sc
+		if _, isSlide := slideSource(ph, p); isSlide {
+			c.FilmScale = 0 // the scene-linear source is already at 0.18 mid-grey
+		}
 	}
 	c.WBDeveloped = wbDeveloped
 	// The lab's exposure, measured as the preview measures it (negAuto), so

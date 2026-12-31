@@ -11,6 +11,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"math"
+	"sync"
 )
 
 // RawCorrection maps an x3f_extract sRGB decode to SPP's neutral look.
@@ -150,7 +151,69 @@ func RawBaseSlideScale(family, wb string) (float64, bool) {
 	if y <= 1e-6 {
 		return 0, false
 	}
-	return 0.18 / y, true
+	return sensorGrey / y, true
+}
+
+// linearA is the scale that takes the matrix output of a neutral mid-grey to
+// sensorGrey. The sRGB-fitted film prints a mid-grey as mid-grey for an input of
+// sensorGrey, not 0.18 (measured on all 29 slides: the same Y as the Merrill
+// path at its own mid-grey; 0.18 prints it 0.8 stop too bright). The neutral
+// decode of an SD15 or DP is not equal-channel (the decode carries a green
+// cast the matrix removes), so the neutral mid-grey is found by searching the
+// decode ratios that make the base's own output neutral at sensorGrey.
+func (c *RawCorrection) linearA() float64 {
+	if v, ok := linearACache.Load(c); ok {
+		return v.(float64)
+	}
+	x := sensorGrey
+	best := [2]float64{1, 1}
+	bestE := math.MaxFloat64
+	for ar := 0.3; ar <= 3.0; ar += 0.01 {
+		for ab := 0.3; ab <= 3.0; ab += 0.01 {
+			r, g, b := c.Pixel(float32(x*ar), float32(x), float32(x*ab))
+			if e := math.Abs(float64(r-g)) + math.Abs(float64(b-g)); e < bestE {
+				bestE, best = e, [2]float64{ar, ab}
+			}
+		}
+	}
+	m := c.Matrix
+	fr, fg, fb := x*best[0], x, x*best[1]
+	vr := m[0]*fr + m[1]*fg + m[2]*fb
+	vg := m[3]*fr + m[4]*fg + m[5]*fb
+	vb := m[6]*fr + m[7]*fg + m[8]*fb
+	y := 0.2126*vr + 0.7152*vg + 0.0722*vb
+	a := 1.0
+	if y > 1e-6 {
+		a = sensorGrey / y
+	}
+	linearACache.Store(c, a)
+	return a
+}
+
+// linearACache holds linearA per correction (a RawCorrection is copied by
+// value elsewhere, so it cannot carry a sync.Once).
+var linearACache sync.Map
+
+// ApplyLinear maps l (an x3f_extract decode, linear) to scene-linear sRGB: the
+// base's colour matrix only, with none of SPP's tone curves, and scaled so a
+// neutral mid-grey is sensorGrey. A colour film brings its own tone; exposing it
+// from Apply's already tone-mapped, clipped output both lifted the mid-tones
+// by a stop and threw away everything above scene 0.4 (SD15, 2026-12-31).
+func (c *RawCorrection) ApplyLinear(l *Linear) {
+	a := c.linearA()
+	m := c.Matrix
+	parallelRows(l.H, func(y0, y1 int) {
+		for i := y0 * l.W; i < y1*l.W; i++ {
+			j := i * 3
+			// The decode runs past 1 where the sensor is above output white; the
+			// layers a colour film is otherwise exposed from are clipped to white
+			// there, and so are these.
+			fr, fg, fb := math.Min(1, float64(l.Pix[j])), math.Min(1, float64(l.Pix[j+1])), math.Min(1, float64(l.Pix[j+2]))
+			l.Pix[j] = float32(math.Max(0, (m[0]*fr+m[1]*fg+m[2]*fb)*a))
+			l.Pix[j+1] = float32(math.Max(0, (m[3]*fr+m[4]*fg+m[5]*fb)*a))
+			l.Pix[j+2] = float32(math.Max(0, (m[6]*fr+m[7]*fg+m[8]*fb)*a))
+		}
+	})
 }
 
 // RawBaseFitted is the family's fitted correction even where it did not
