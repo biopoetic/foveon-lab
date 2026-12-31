@@ -486,3 +486,26 @@ func hex12(b []byte) string {
 	}
 	return string(out)
 }
+
+func TestRawBaseSlideScale(t *testing.T) {
+	if sc, ok := RawBaseSlideScale("SD15", "Auto"); !ok || sc <= 0.4 || sc >= 0.9 {
+		t.Fatalf("SD15 RawBaseSlideScale = %.4f,%v, want ok in (0.4, 0.9)", sc, ok)
+	}
+	if sc, ok := RawBaseSlideScale("DP", "Auto"); !ok || sc <= 0.5 || sc >= 1.2 {
+		t.Fatalf("DP RawBaseSlideScale = %.4f,%v, want ok in (0.5, 1.2)", sc, ok)
+	}
+	for _, fam := range []string{"SD1", "DPM", "Quattro", "SD14", "SD9", "SD10"} {
+		if sc, ok := RawBaseSlideScale(fam, "Auto"); ok {
+			t.Errorf("%s RawBaseSlideScale = %.4f,true, want false (neutral RawBase)", fam, sc)
+		}
+	}
+	// Verify FilmScale is reflected identically in GPURecipe.ColorFilm.Inv.
+	b := NewBase(&Linear{W: 2, H: 2, Pix: make([]float32, 12), Scale: 1})
+	p := preset.Neutral()
+	p.Film = "Kodak Ektachrome E100G"
+	p.NoGrain = true
+	rec := NewGPURecipe(b, p, Compensation{SatFactor: 1, GenericFilm: true, FilmScale: 0.614})
+	if rec.ColorFilm == nil || math.Abs(float64(rec.ColorFilm.Inv[0])-0.614) > 1e-4 {
+		t.Fatalf("GPURecipe ColorFilm.Inv[0] = %v, want 0.614", rec.ColorFilm)
+	}
+}

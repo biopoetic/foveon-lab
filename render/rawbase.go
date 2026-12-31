@@ -121,6 +121,38 @@ func RawBaseFor(family, wb string) *RawCorrection {
 	return c
 }
 
+// RawBaseSlideScale reports whether family's RawBase carries a large chroma
+// correction at mid-grey (|a*| > 10 in CIELAB: SD15 is +30.5 and DP is +16.3,
+// while Merrill/Quattro/SD14/SD9/SD10 are all <= 3.3). On those bodies the raw
+// layers before RawBase carry an equal and opposite green cast, so a colour
+// slide exposed from rawlayers:film turns warm indoor scenes olive and cream
+// walls green. Returning 0.18 / Y(RawBase(sensorGrey)) lets the slide run from
+// the RawBase-corrected linear sRGB base at the same mid-grey exposure.
+func RawBaseSlideScale(family, wb string) (float64, bool) {
+	rb := RawBaseFor(family, wb)
+	if rb == nil {
+		return 0, false
+	}
+	r, g, b := rb.Pixel(float32(sensorGrey), float32(sensorGrey), float32(sensorGrey))
+	rf, gf, bf := float64(r), float64(g), float64(b)
+	x := (rgbToXYZ[0]*rf + rgbToXYZ[1]*gf + rgbToXYZ[2]*bf) / whiteXYZ[0]
+	y := (rgbToXYZ[3]*rf + rgbToXYZ[4]*gf + rgbToXYZ[5]*bf) / whiteXYZ[1]
+	f := func(t float64) float64 {
+		if t > 0.008856 {
+			return math.Cbrt(t)
+		}
+		return 7.787*t + 16.0/116.0
+	}
+	a := 500 * (f(x) - f(y))
+	if math.Abs(a) <= 10 {
+		return 0, false
+	}
+	if y <= 1e-6 {
+		return 0, false
+	}
+	return 0.18 / y, true
+}
+
 // RawBaseFitted is the family's fitted correction even where it did not
 // beat the camera JPEG at base ISO (nil if none was fitted).
 func RawBaseFitted(family, wb string) *RawCorrection {

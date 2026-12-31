@@ -566,6 +566,10 @@ type Compensation struct {
 	// stack. The film's optics are then an approximation: its spectral layer
 	// map cannot see a spectrum the file never carried.
 	GenericFilm bool
+	// FilmScale optionally scales the linear input to a GenericFilm (0 = 1.0),
+	// used when exposing an sRGB-fitted slide from a RawBase-corrected frame
+	// whose mid-grey sits above 0.18 (RawBaseSlideScale).
+	FilmScale float64
 	// NoModes says the camera has no in-camera colour modes (SD9, SD10,
 	// SD14): SPP ignores the setting on those bodies, so the emulation must
 	// too — its export with Colour mode 6/7 is identical to the neutral.
@@ -970,6 +974,21 @@ func newPixOp(p preset.Params, c Compensation) pixOp {
 			}
 			op.cfInv[0], op.cfInv[4], op.cfInv[8] = 1, 1, 1
 		}
+	} else if c.GenericFilm {
+		// Linear sRGB source (DNG, or a camera body whose raw layers carry a
+		// large pre-RawBase green cast corrected by RawBase): fit the film to
+		// the colourimetric sRGB response and feed the pixels directly.
+		if f := colorFilmOnPush(p.Film, p.Paper, "sRGB", p.Push, negPrintFor(p, c)); f != nil {
+			op.cfilm = f
+			for i := range op.cfInv {
+				op.cfInv[i] = 0
+			}
+			sc := float32(1)
+			if c.FilmScale > 0 {
+				sc = float32(c.FilmScale)
+			}
+			op.cfInv[0], op.cfInv[4], op.cfInv[8] = sc, sc, sc
+		}
 	} else if c.CC != nil {
 		if f := colorFilmOnPush(p.Film, p.Paper, c.Sensor, p.Push, negPrintFor(p, c)); f != nil {
 			op.cfilm = f
@@ -978,18 +997,6 @@ func newPixOp(p preset.Params, c Compensation) pixOp {
 					op.cfInv[i] = float32(v)
 				}
 			}
-		}
-	} else if c.GenericFilm {
-		// Another camera's raw is linear sRGB, not a Foveon layer stack. Fit
-		// the film to the colourimetric sRGB response (spectralfilter.go,
-		// srgbSens) and feed it the pixels directly: no Foveon matrix, no
-		// pretence that the file carries silicon layer data.
-		if f := colorFilmOnPush(p.Film, p.Paper, "sRGB", p.Push, negPrintFor(p, c)); f != nil {
-			op.cfilm = f
-			for i := range op.cfInv {
-				op.cfInv[i] = 0
-			}
-			op.cfInv[0], op.cfInv[4], op.cfInv[8] = 1, 1, 1
 		}
 	}
 	// A colour film is the look: SPP's measured rendering doesn't apply.
