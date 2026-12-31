@@ -152,3 +152,18 @@ Result on the 17 photos (E100G): median hue shift 44 -> 11 -> 7 deg, clipped
 stay above v0.6.0's 1.2% because the neutral render itself clips 11-14% of
 these frames. Merrill, Quattro, SD14, SD9 and SD10 render byte-identically to
 v0.6.0; SD15, DP1S, DP2 and DP2X change, as intended.
+
+## Colour negatives, and film-check (2026-12-31)
+
+v0.6.2 moved only the slides. Colour negatives on SD15 and DP still developed
+from `rawlayers:film` and printed warm scenes olive (up to 98% of the warm
+pixels of an SD15 frame green under Portra 400). They now take the same
+scene-linear source. A negative's print expects mid-grey at 0.18, a slide at
+`sensorGrey` (`LinearFilmScale`, the same on all 10 negatives). Clipped pixels
+fade to neutral in `ApplyLinear`: a lost channel ratio turned blown lamps and
+windows magenta in the print.
+
+`go run -tags research . film-check` now guards the film looks: sample photos
+against `docs/film-check.json`, plus the owner's warm photos with `-warm`
+(their baseline stays outside the repository). It fails on v0.6.0, v0.6.1 and
+v0.6.2.

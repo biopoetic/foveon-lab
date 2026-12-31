@@ -207,13 +207,39 @@ func (c *RawCorrection) ApplyLinear(l *Linear) {
 			j := i * 3
 			// The decode runs past 1 where the sensor is above output white; the
 			// layers a colour film is otherwise exposed from are clipped to white
-			// there, and so are these.
-			fr, fg, fb := math.Min(1, float64(l.Pix[j])), math.Min(1, float64(l.Pix[j+1])), math.Min(1, float64(l.Pix[j+2]))
-			l.Pix[j] = float32(math.Max(0, (m[0]*fr+m[1]*fg+m[2]*fb)*a))
-			l.Pix[j+1] = float32(math.Max(0, (m[3]*fr+m[4]*fg+m[5]*fb)*a))
-			l.Pix[j+2] = float32(math.Max(0, (m[6]*fr+m[7]*fg+m[8]*fb)*a))
+			// there, and so are these. A clipped channel has lost its ratio to
+			// the others, so the matrix would turn a blown white magenta: those
+			// pixels go to neutral.
+			rr, rg, rb := float64(l.Pix[j]), float64(l.Pix[j+1]), float64(l.Pix[j+2])
+			fr, fg, fb := math.Min(1, rr), math.Min(1, rg), math.Min(1, rb)
+			o0 := math.Max(0, (m[0]*fr+m[1]*fg+m[2]*fb)*a)
+			o1 := math.Max(0, (m[3]*fr+m[4]*fg+m[5]*fb)*a)
+			o2 := math.Max(0, (m[6]*fr+m[7]*fg+m[8]*fb)*a)
+			if t := math.Min(1, (math.Max(rr, math.Max(rg, rb))-blownFrom)/(blownFull-blownFrom)); t > 0 {
+				top := math.Max(o0, math.Max(o1, o2))
+				o0, o1, o2 = o0+t*(top-o0), o1+t*(top-o1), o2+t*(top-o2)
+			}
+			l.Pix[j], l.Pix[j+1], l.Pix[j+2] = float32(o0), float32(o1), float32(o2)
 		}
 	})
+}
+
+// blownFrom..blownFull: the decode value over which ApplyLinear fades a
+// clipped pixel to neutral.
+const (
+	blownFrom = 0.95
+	blownFull = 1.15
+)
+
+// LinearFilmScale is what takes ApplyLinear's output (neutral mid-grey at
+// sensorGrey) to the mid-grey film's sRGB-fitted model expects: a slide prints
+// sensorGrey as mid-grey, a colour negative's print 0.18 (both measured
+// against the Merrill path, the same on every film of a kind).
+func LinearFilmScale(film string) float64 {
+	if IsColorNegative(film) {
+		return 0.18 / sensorGrey
+	}
+	return 1
 }
 
 // RawBaseFitted is the family's fitted correction even where it did not

@@ -1,0 +1,275 @@
+{
+ "DP1MFAR2I100|Fujifilm Fujichrome Velvia 50": {
+  "hue": 4.5,
+  "green": 0,
+  "warm": 50,
+  "clipped": 0,
+  "l": 18
+ },
+ "DP1MFAR2I100|Kodak Ektachrome E100G": {
+  "hue": 6.9,
+  "green": 0,
+  "warm": 50,
+  "clipped": 0,
+  "l": 15.8
+ },
+ "DP1MFAR2I100|Kodak Portra 400": {
+  "hue": -7.5,
+  "green": 0,
+  "warm": 50,
+  "clipped": 0.3,
+  "l": 39.4
+ },
+ "DP1MINBI0100|Fujifilm Fujichrome Velvia 50": {
+  "hue": 13.9,
+  "green": 0,
+  "warm": 2763,
+  "clipped": 0,
+  "l": 37.6
+ },
+ "DP1MINBI0100|Kodak Ektachrome E100G": {
+  "hue": 8.7,
+  "green": 0,
+  "warm": 2763,
+  "clipped": 0,
+  "l": 38.2
+ },
+ "DP1MINBI0100|Kodak Portra 400": {
+  "hue": 18.1,
+  "green": 0,
+  "warm": 2763,
+  "clipped": 0,
+  "l": 42.5
+ },
+ "DP1MPINE|Fujifilm Fujichrome Velvia 50": {
+  "hue": 5.7,
+  "green": 0,
+  "warm": 0,
+  "clipped": 3.1,
+  "l": 17
+ },
+ "DP1MPINE|Kodak Ektachrome E100G": {
+  "hue": 8.8,
+  "green": 0,
+  "warm": 0,
+  "clipped": 1.6,
+  "l": 17
+ },
+ "DP1MPINE|Kodak Portra 400": {
+  "hue": -12,
+  "green": 0,
+  "warm": 0,
+  "clipped": 1.1,
+  "l": 36.3
+ },
+ "KRON_DPREDITMYPIC_SDIM0140|Fujifilm Fujichrome Velvia 50": {
+  "hue": -29.2,
+  "green": 0,
+  "warm": 0,
+  "clipped": 4.2,
+  "l": 18.3
+ },
+ "KRON_DPREDITMYPIC_SDIM0140|Kodak Ektachrome E100G": {
+  "hue": -29,
+  "green": 0,
+  "warm": 0,
+  "clipped": 4.2,
+  "l": 18.6
+ },
+ "KRON_DPREDITMYPIC_SDIM0140|Kodak Portra 400": {
+  "hue": -28,
+  "green": 0,
+  "warm": 0,
+  "clipped": 2.3,
+  "l": 30.7
+ },
+ "KRON_SD15_SDIM0009|Fujifilm Fujichrome Velvia 50": {
+  "hue": -78.3,
+  "green": 0,
+  "warm": 2929,
+  "clipped": 1.3,
+  "l": 48.1
+ },
+ "KRON_SD15_SDIM0009|Kodak Ektachrome E100G": {
+  "hue": -73.1,
+  "green": 0,
+  "warm": 2987,
+  "clipped": 1.1,
+  "l": 48.5
+ },
+ "KRON_SD15_SDIM0009|Kodak Portra 400": {
+  "hue": -60.2,
+  "green": 0,
+  "warm": 2147,
+  "clipped": 0,
+  "l": 30.6
+ },
+ "RAW_SIGMA_DP1S|Fujifilm Fujichrome Velvia 50": {
+  "hue": -43.3,
+  "green": 0,
+  "warm": 6087,
+  "clipped": 0,
+  "l": 9.2
+ },
+ "RAW_SIGMA_DP1S|Kodak Ektachrome E100G": {
+  "hue": -44.3,
+  "green": 0,
+  "warm": 6095,
+  "clipped": 0,
+  "l": 10.8
+ },
+ "RAW_SIGMA_DP1S|Kodak Portra 400": {
+  "hue": -28.6,
+  "green": 0,
+  "warm": 6095,
+  "clipped": 0.4,
+  "l": 40.5
+ },
+ "RYTTERFALK_SDIM0060|Fujifilm Fujichrome Velvia 50": {
+  "hue": 9,
+  "green": 0.4,
+  "warm": 8415,
+  "clipped": 5.1,
+  "l": 38.1
+ },
+ "RYTTERFALK_SDIM0060|Kodak Ektachrome E100G": {
+  "hue": 9.9,
+  "green": 0.7,
+  "warm": 8415,
+  "clipped": 6.5,
+  "l": 37.9
+ },
+ "RYTTERFALK_SDIM0060|Kodak Portra 400": {
+  "hue": 11.1,
+  "green": 0.3,
+  "warm": 8415,
+  "clipped": 0,
+  "l": 27.8
+ },
+ "RYTTERFALK_SDIM4080|Fujifilm Fujichrome Velvia 50": {
+  "hue": 15.8,
+  "green": 0.5,
+  "warm": 49968,
+  "clipped": 3.7,
+  "l": 42.8
+ },
+ "RYTTERFALK_SDIM4080|Kodak Ektachrome E100G": {
+  "hue": 14.1,
+  "green": 0.5,
+  "warm": 49965,
+  "clipped": 3.7,
+  "l": 43.9
+ },
+ "RYTTERFALK_SDIM4080|Kodak Portra 400": {
+  "hue": 13.7,
+  "green": 0.6,
+  "warm": 49323,
+  "clipped": 0,
+  "l": 26.2
+ },
+ "SIGMA-PHOTO_SD10-0353-IMG00398|Fujifilm Fujichrome Velvia 50": {
+  "hue": -18.4,
+  "green": 0,
+  "warm": 272,
+  "clipped": 0.1,
+  "l": 24.7
+ },
+ "SIGMA-PHOTO_SD10-0353-IMG00398|Kodak Ektachrome E100G": {
+  "hue": -22.4,
+  "green": 0,
+  "warm": 272,
+  "clipped": 0.1,
+  "l": 25
+ },
+ "SIGMA-PHOTO_SD10-0353-IMG00398|Kodak Portra 400": {
+  "hue": -11,
+  "green": 0,
+  "warm": 272,
+  "clipped": 0.1,
+  "l": 38.9
+ },
+ "SIGMA_DP1_QUATTRO_12|Fujifilm Fujichrome Velvia 50": {
+  "hue": 6.7,
+  "green": 3.8,
+  "warm": 444,
+  "clipped": 0.3,
+  "l": 19.9
+ },
+ "SIGMA_DP1_QUATTRO_12|Kodak Ektachrome E100G": {
+  "hue": 9,
+  "green": 17.8,
+  "warm": 444,
+  "clipped": 0.2,
+  "l": 20.3
+ },
+ "SIGMA_DP1_QUATTRO_12|Kodak Portra 400": {
+  "hue": 8.4,
+  "green": 8.6,
+  "warm": 444,
+  "clipped": 0.3,
+  "l": 37
+ },
+ "SIGMA_DP3_MERRILL_01|Fujifilm Fujichrome Velvia 50": {
+  "hue": -1.3,
+  "green": 0,
+  "warm": 10160,
+  "clipped": 0,
+  "l": 32
+ },
+ "SIGMA_DP3_MERRILL_01|Kodak Ektachrome E100G": {
+  "hue": -3.3,
+  "green": 0,
+  "warm": 10160,
+  "clipped": 0,
+  "l": 34.7
+ },
+ "SIGMA_DP3_MERRILL_01|Kodak Portra 400": {
+  "hue": 3.6,
+  "green": 0,
+  "warm": 10160,
+  "clipped": 0,
+  "l": 32.8
+ },
+ "SIGMA_SD_QUATTRO_H_22|Fujifilm Fujichrome Velvia 50": {
+  "hue": 4.3,
+  "green": 0,
+  "warm": 7869,
+  "clipped": 10.1,
+  "l": 29.4
+ },
+ "SIGMA_SD_QUATTRO_H_22|Kodak Ektachrome E100G": {
+  "hue": -3.3,
+  "green": 0,
+  "warm": 7869,
+  "clipped": 10.1,
+  "l": 30.2
+ },
+ "SIGMA_SD_QUATTRO_H_22|Kodak Portra 400": {
+  "hue": 9.9,
+  "green": 0,
+  "warm": 7869,
+  "clipped": 0.1,
+  "l": 29.7
+ },
+ "_P3M9383|Fujifilm Fujichrome Velvia 50": {
+  "hue": -22.7,
+  "green": 0,
+  "warm": 390,
+  "clipped": 0.9,
+  "l": 37.7
+ },
+ "_P3M9383|Kodak Ektachrome E100G": {
+  "hue": -19.1,
+  "green": 0,
+  "warm": 390,
+  "clipped": 1.8,
+  "l": 36.3
+ },
+ "_P3M9383|Kodak Portra 400": {
+  "hue": -20.5,
+  "green": 0,
+  "warm": 390,
+  "clipped": 0,
+  "l": 35
+ }
+}

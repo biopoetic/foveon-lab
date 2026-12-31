@@ -44,3 +44,13 @@ func TestRawBaseSlideScaleBodies(t *testing.T) {
 		}
 	}
 }
+
+// A blown white keeps no channel ratios; it must come out neutral, not magenta.
+func TestApplyLinearBlownWhiteIsNeutral(t *testing.T) {
+	rb := RawBaseFor("SD15", "Auto")
+	l := &Linear{W: 1, H: 1, Pix: []float32{1.2, 1.4, 1.3}}
+	rb.ApplyLinear(l)
+	if l.Pix[0] != l.Pix[1] || l.Pix[1] != l.Pix[2] || l.Pix[0] <= 0 {
+		t.Errorf("blown white = %v, want neutral", l.Pix)
+	}
+}

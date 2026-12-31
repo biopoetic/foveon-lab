@@ -62,7 +62,7 @@ func (s *server) developSource(ctx context.Context, ph *Photo, p preset.Params, 
 		color := rawExportColor(denoise)
 		wf, _ := wbSource(ph, p)
 		wbDeveloped = wf != ""
-		if sw, ok := slideSource(ph, p); ok {
+		if sw, ok := linearFilmSource(ph, p); ok {
 			wf, wbDeveloped = sw, false
 		}
 		l, err := rawLinearFor(ph, 0, color, wf)
@@ -96,11 +96,11 @@ func (s *server) developSource(ctx context.Context, ph *Photo, p preset.Params, 
 		// A colour film's @wb suffix developed the layers with the preset's
 		// balance already.
 		wbDeveloped = modeDevelopedWB(lf)
-	} else if sc, ok := rawBaseSlideScale(ph, p); ok {
+	} else if sc, ok := rawBaseFilmScale(ph, p); ok {
 		c.GenericFilm = true
-		c.FilmScale = sc
-		if _, isSlide := slideSource(ph, p); isSlide {
-			c.FilmScale = 0 // the scene-linear source is already at 0.18 mid-grey
+		c.FilmScale = sc * render.LinearFilmScale(p.Film)
+		if _, linear := linearFilmSource(ph, p); linear {
+			c.FilmScale = render.LinearFilmScale(p.Film)
 		}
 	}
 	c.WBDeveloped = wbDeveloped

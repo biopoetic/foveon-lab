@@ -14,7 +14,7 @@ func researchCommand(string) bool {
 		return false
 	}
 	switch os.Args[1] {
-	case "mfilm-compare", "showcase", "nr-score", "spp-decomp", "field-study", "pixmap-study", "sharpen-study", "sharpen-radius", "oldbody-gap":
+	case "mfilm-compare", "showcase", "nr-score", "spp-decomp", "field-study", "pixmap-study", "sharpen-study", "sharpen-radius", "oldbody-gap", "film-check":
 		fmt.Fprintf(os.Stderr, "%q is an offline research command; rebuild with: go build -tags research .\n", os.Args[1])
 		os.Exit(2)
 	}

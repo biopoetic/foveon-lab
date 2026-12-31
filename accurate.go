@@ -711,26 +711,26 @@ func irLayers(ph *Photo, p preset.Params) bool {
 // developed with that balance and the film sees balanced light. Without it
 // the film branch would keep only the as-shot Auto balance: the measured
 // model (which holds SPP's WhiteBalance mapping) is off under a colour film.
-// rawBaseSlideScale reports whether a colour slide on ph should run from the
+// rawBaseFilmScale reports whether a colour film (slide or negative) on ph should run from the
 // RawBase-corrected linear sRGB base (with the returned mid-grey exposure scale)
 // rather than rawlayers:film. On bodies whose RawBase corrects a large green
 // cast in the raw decode (SD15: a* +30.5, DP: a* +16.3), bypassing RawBase
-// feeds green-shifted layers straight into the slide film.
-func rawBaseSlideScale(ph *Photo, p preset.Params) (float64, bool) {
+// feeds green-shifted layers straight into the film.
+func rawBaseFilmScale(ph *Photo, p preset.Params) (float64, bool) {
 	if ph == nil || ph.Kind != "x3f" || ph.Unsupported != "" || irLayers(ph, p) {
 		return 0, false
 	}
-	if !render.IsColorFilm(p.Film) || render.IsColorNegative(p.Film) || render.IsScanPaper(p.Paper) {
+	if !render.IsColorFilm(p.Film) || render.IsScanPaper(p.Paper) {
 		return 0, false
 	}
 	return render.RawBaseSlideScale(calibGroup(ph), wbDesc(ph))
 }
 
-// slideSource is the pseudo-filter of a colour slide's scene-linear raw
-// development ("slide"), for the bodies rawBaseSlideScale covers and no
+// linearFilmSource is the pseudo-filter of a colour film's scene-linear raw
+// development ("slide"), for the bodies rawBaseFilmScale covers and no
 // preset camera white balance.
-func slideSource(ph *Photo, p preset.Params) (string, bool) {
-	if _, ok := rawBaseSlideScale(ph, p); !ok || cameraWBName(p.WhiteBalance) != "" {
+func linearFilmSource(ph *Photo, p preset.Params) (string, bool) {
+	if _, ok := rawBaseFilmScale(ph, p); !ok || cameraWBName(p.WhiteBalance) != "" {
 		return "", false
 	}
 	if !goRaw || !rawDecodable(ph.props) {
@@ -743,7 +743,7 @@ func layersSource(ph *Photo, p preset.Params) (string, bool) {
 	if irLayers(ph, p) {
 		return p.Filter, true
 	}
-	if _, ok := rawBaseSlideScale(ph, p); ok {
+	if _, ok := rawBaseFilmScale(ph, p); ok {
 		return "", false
 	}
 	if render.IsColorFilm(p.Film) && goRaw && ph.Kind == "x3f" && ph.Unsupported == "" && rawDecodable(ph.props) {

@@ -957,7 +957,7 @@ func (s *server) renderBase(w http.ResponseWriter, r *http.Request) (*render.Bas
 		mode = s.sourceMode(ph)
 	} else if lf, ok := layersSource(ph, p); ok {
 		mode = "rawlayers:" + lf
-	} else if _, ok := slideSource(ph, p); ok {
+	} else if _, ok := linearFilmSource(ph, p); ok {
 		// Like a layers source: a colour film develops the raw, whatever the
 		// page is showing while the decode finishes.
 		mode = "rawslide"
@@ -1000,10 +1000,13 @@ func (s *server) renderBase(w http.ResponseWriter, r *http.Request) (*render.Bas
 	}
 	if strings.HasPrefix(mode, "rawlayers:") {
 		comp = layerCompensation(comp)
-	} else if sc, ok := rawBaseSlideScale(ph, p); ok {
+	} else if sc, ok := rawBaseFilmScale(ph, p); ok {
 		comp.GenericFilm = true
-		if mode == "raw" || strings.HasPrefix(mode, "rawwb:") {
-			comp.FilmScale = sc
+		switch {
+		case mode == "rawslide":
+			comp.FilmScale = render.LinearFilmScale(p.Film)
+		case mode == "raw" || strings.HasPrefix(mode, "rawwb:"):
+			comp.FilmScale = sc * render.LinearFilmScale(p.Film)
 		}
 	}
 	comp.WBDeveloped = modeDevelopedWB(mode)
@@ -1038,6 +1041,8 @@ func (s *server) negAuto(ph *Photo, p preset.Params) (ev, key float64, ok bool) 
 	mode := s.sourceMode(ph)
 	if lf, isLayers := layersSource(ph, p); isLayers {
 		mode = "rawlayers:" + lf
+	} else if _, ok := linearFilmSource(ph, p); ok {
+		mode = "rawslide"
 	}
 	k := ph.ID + "|" + mode
 	v, err := negKeys.get(k, func() (any, error) {
